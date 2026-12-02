@@ -1,0 +1,15 @@
+# Závislosti
+node_modules/
+
+# Živá data a tajné údaje (patří jen na NAS)
+data/
+movies/
+.env
+.backups/
+
+# Pracovní a pomocné složky
+artifacts/
+.research/
+.taste-skill/
+.impeccable/
+*.log

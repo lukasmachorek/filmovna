@@ -1,0 +1,9 @@
+node_modules
+.git
+data
+movies
+.env
+.research
+.taste-skill
+artifacts
+test

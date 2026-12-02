@@ -1,0 +1,3 @@
+# Aplikace běží na Linuxu (NAS) – v pracovní kopii vždy LF, i na Windows.
+* text=auto eol=lf
+*.woff2 binary

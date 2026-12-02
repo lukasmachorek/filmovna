@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="Tvoje filmy z Přehraj.to přímo na NASu. Vyhledej, stáhni a pusť si je v Jellyfinu.">
+  <title>Filmovna · Tvoje domácí kino</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Přejít na obsah</a>
+  <aside class="sidebar" aria-label="Hlavní navigace">
+    <a class="brand" href="#search"><img src="/icon.svg" width="33" height="33" alt=""><span>Filmovna<span class="brand-sub">Tvoje domácí kino</span></span></a>
+    <div class="workspace"><span class="device-dot"></span><span>Osobní prostor<small>Přehraj.to / NAS / Jellyfin</small></span></div>
+    <p class="nav-label">Knihovna</p>
+    <nav id="navigation"></nav>
+    <div class="sidebar-bottom"><div class="disk-label"><span data-icon="drive"></span><span>Úložiště filmů</span></div><p class="disk-path">usb-hdd / media / movies</p><div id="disk-info" class="muted small">Zjišťuji dostupnost…</div><div class="disk-track"><div id="disk-fill"></div></div><span class="version">Filmovna <span>v1.1</span></span></div>
+  </aside>
+  <div class="app-shell">
+    <header class="topbar"><div class="breadcrumb"><a class="mobile-brand" href="#search"><img src="/icon.svg" width="24" height="24" alt="">Filmovna</a><span class="breadcrumb-workspace">Osobní prostor</span><span>/</span><strong id="crumb">Hledat filmy</strong></div><div class="topbar-end"><span class="local-label"><span class="device-dot"></span>Vlastní server</span><button class="icon-button" data-action="logout" aria-label="Odhlásit se" title="Odhlásit se"><span data-icon="logout"></span></button></div></header>
+    <main id="main" tabindex="-1"><div class="loading-block">Načítám Filmovnu…</div></main>
+    <footer class="app-footer"><span>Přehraj.to <span class="footer-arrow">→</span> NAS <span class="footer-arrow">→</span> Jellyfin</span><span>Filmy na svém místě.</span></footer>
+  </div>
+  <nav id="mobile-navigation" class="mobile-nav" aria-label="Mobilní navigace"></nav>
+  <dialog id="auth-dialog" class="auth-dialog" aria-labelledby="auth-title"></dialog>
+  <dialog id="download-dialog" aria-labelledby="download-title"></dialog>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <noscript>Pro vyhledávání a správu stahování zapni JavaScript.</noscript>
+</body>
+</html>
