@@ -7,7 +7,7 @@ import { api } from '../api';
 import { useData } from '../data';
 import { AKTIVNI, plural, uroven } from '../format';
 import { useCesty } from '../skupina';
-import { useColors } from '../theme';
+import { useBarvyListy, useColors } from '../theme';
 import { otevritWeb } from '../ui/akce';
 import { shoda } from '../ui/hooks';
 import Ikona from '../ui/Ikona';
@@ -31,6 +31,7 @@ export function dulezite(jobs, now = Date.now()) {
 
 export default function Knihovna() {
   const c = useColors();
+  const lista = useBarvyListy();
   const cesty = useCesty();
   const toast = useToast();
   const { library, server, nactiKnihovnu, nactiServer } = useData();
@@ -86,7 +87,7 @@ export default function Knihovna() {
 
   return (
     <>
-      <Stack.SearchBar placeholder="Hledat v knihovně" onChangeText={e => setQ(e.nativeEvent.text)} onCancelButtonPress={() => setQ('')} tintColor={c.accent} />
+      <Stack.SearchBar placeholder="Hledat v knihovně" onChangeText={e => setQ(e.nativeEvent.text)} onCancelButtonPress={() => setQ('')} tintColor={lista.accent} />
       <Lista buttons={[
         { icon: 'safari', label: 'Otevřít Filmovnu na webu', onPress: () => otevritWeb(toast) },
         { icon: 'gearshape', label: 'Nastavení', onPress: cesty.nastaveni },

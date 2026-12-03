@@ -36,6 +36,15 @@ export function useColors() {
   return scheme === 'dark' ? WEB_DARK : WEB_LIGHT;
 }
 
+/**
+ * Pevné barvy (hex) pro nativní lišty: navigaci, záložky a vyhledávání. Dynamické barvy iOS
+ * se v nich při tmavém režimu nepřepnou, proto se tu barva vybírá podle aktuálního vzhledu.
+ */
+export function useBarvyListy() {
+  const p = useColorScheme() === 'dark' ? DARK : LIGHT;
+  return { accent: p.accent, text: p.text, bg: p.bg };
+}
+
 // Textové styly iOS. Velikost se řídí nastavením Velikost textu (Dynamic Type).
 export const type = {
   title1: { fontSize: 28, lineHeight: 34, fontWeight: '700' },

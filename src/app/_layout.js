@@ -7,7 +7,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { DataProvider, useData } from '../data';
-import { useColors } from '../theme';
+import { useBarvyListy, useColors } from '../theme';
 import { ToastProvider } from '../ui/Toast';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -17,6 +17,7 @@ const FONTY = Platform.OS === 'web' ? { BricolagePlakat: require('../../assets/f
 
 function Koren() {
   const c = useColors();
+  const lista = useBarvyListy();
   const { auth } = useData();
   const [fonty] = useFonts(FONTY);
   const ready = auth !== 'loading' && fonty;
@@ -34,8 +35,8 @@ function Koren() {
             presentation: 'modal',
             headerShown: true,
             title: 'Nastavení',
-            headerTintColor: c.accent,
-            headerTitleStyle: { color: c.text },
+            headerTintColor: lista.accent,
+            headerTitleStyle: { color: lista.text },
             headerStyle: Platform.OS === 'web' ? { backgroundColor: c.bg } : undefined,
           }}
         />

@@ -1,16 +1,16 @@
 // Nativní záložky (Liquid Glass): Objevovat · Uložené · Knihovna · Hledat.
 import { NativeTabs } from 'expo-router/native-tabs';
 import { useData } from '../../data';
-import { useColors } from '../../theme';
+import { useBarvyListy } from '../../theme';
 
 export const unstable_settings = { initialRouteName: '(objevovat)' };
 
 export default function Zalozky() {
-  const c = useColors();
+  const lista = useBarvyListy();
   const { server } = useData();
   const selhalo = server.jobs.filter(j => j.status === 'failed').length;
   return (
-    <NativeTabs tintColor={c.accent} minimizeBehavior="onScrollDown">
+    <NativeTabs tintColor={lista.accent} minimizeBehavior="onScrollDown">
       <NativeTabs.Trigger name="(objevovat)">
         <NativeTabs.Trigger.Icon sf="rectangle.stack.fill" md="style" />
         <NativeTabs.Trigger.Label>Objevovat</NativeTabs.Trigger.Label>

@@ -183,7 +183,7 @@ const s = StyleSheet.create({
   info: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 2 },
   infoText: { flex: 1 },
   stack: { flex: 1, marginHorizontal: 16, marginTop: 10, marginBottom: 6 },
-  back: { ...StyleSheet.absoluteFillObject, transform: [{ scale: 0.94 }, { translateY: 26 }], opacity: 0.9 },
+  back: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, transform: [{ scale: 0.94 }, { translateY: 26 }], opacity: 0.9 },
   fill: { flex: 1 },
   buttons: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: 36, paddingTop: 14, paddingBottom: 12 },
   round: { alignItems: 'center', gap: 6, minWidth: 72 },

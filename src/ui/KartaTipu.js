@@ -135,7 +135,7 @@ export default function KartaTipu({ ref, movie, owned, reduceMotion, onChoose, o
 
 const s = StyleSheet.create({
   card: {
-    ...StyleSheet.absoluteFillObject, borderRadius: 28,
+    position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: 28,
     shadowColor: '#000', shadowOpacity: 0.16, shadowRadius: 16, shadowOffset: { width: 0, height: 8 },
   },
   clip: { flex: 1, borderRadius: 28, overflow: 'hidden' },

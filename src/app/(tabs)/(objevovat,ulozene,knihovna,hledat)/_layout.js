@@ -2,21 +2,22 @@
 import { Platform } from 'react-native';
 import { Stack } from 'expo-router';
 import { SkupinaContext, TITULKY } from '../../../skupina';
-import { useColors } from '../../../theme';
+import { useBarvyListy, useColors } from '../../../theme';
 
 const ios = Platform.OS === 'ios';
 
 export default function SkupinaLayout({ segment }) {
   const c = useColors();
+  const lista = useBarvyListy();
   const objevovat = segment === '(objevovat)';
   return (
     <SkupinaContext.Provider value={segment}>
       <Stack
         screenOptions={{
           contentStyle: { backgroundColor: c.bg },
-          headerTintColor: c.accent,
-          headerTitleStyle: { color: c.text },
-          headerLargeTitleStyle: { color: c.text },
+          headerTintColor: lista.accent,
+          headerTitleStyle: { color: lista.text },
+          headerLargeTitleStyle: { color: lista.text },
           headerBackButtonDisplayMode: 'minimal',
           headerTransparent: ios,
           headerShadowVisible: false,
@@ -29,9 +30,9 @@ export default function SkupinaLayout({ segment }) {
           options={{
             title: TITULKY[segment],
             headerLargeTitle: !objevovat,
-            // Objevovat se neposouvá: běžná lišta, karta pod ní.
+            // Objevovat se neposouvá: běžná (systémová) lišta, karta pod ní.
             headerTransparent: ios && !objevovat,
-            headerStyle: objevovat || !ios ? { backgroundColor: c.bg } : undefined,
+            headerStyle: ios ? undefined : { backgroundColor: c.bg },
           }}
         />
         <Stack.Screen name="film/[id]/index" options={{ title: '' }} />

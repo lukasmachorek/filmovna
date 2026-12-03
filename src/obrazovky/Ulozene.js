@@ -5,7 +5,7 @@ import { Stack } from 'expo-router';
 import SegmentedControl from '@react-native-segmented-control/segmented-control';
 import { useData } from '../data';
 import { useCesty } from '../skupina';
-import { type, useColors } from '../theme';
+import { type, useBarvyListy, useColors } from '../theme';
 import { nabidka } from '../ui/akce';
 import { shoda } from '../ui/hooks';
 import Ikona from '../ui/Ikona';
@@ -21,6 +21,7 @@ const PATICKA = 'Odebráním ze seznamu se žádný film z NASu ani z Jellyfinu 
 
 export default function Ulozene() {
   const c = useColors();
+  const lista = useBarvyListy();
   const cesty = useCesty();
   const toast = useToast();
   const { width } = useWindowDimensions();
@@ -131,7 +132,7 @@ export default function Ulozene() {
 
   return (
     <>
-      <Stack.SearchBar placeholder="Hledat v uložených" onChangeText={e => setQ(e.nativeEvent.text)} onCancelButtonPress={() => setQ('')} tintColor={c.accent} />
+      <Stack.SearchBar placeholder="Hledat v uložených" onChangeText={e => setQ(e.nativeEvent.text)} onCancelButtonPress={() => setQ('')} tintColor={lista.accent} />
       <Lista buttons={[{ icon: 'gearshape', label: 'Nastavení', onPress: cesty.nastaveni }]} />
       <ScrollView
         style={{ backgroundColor: c.bg }}

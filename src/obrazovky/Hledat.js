@@ -5,7 +5,7 @@ import { Stack } from 'expo-router';
 import { api, storage } from '../api';
 import { zapamatuj } from '../data';
 import { useCesty } from '../skupina';
-import { type, useColors } from '../theme';
+import { type, useBarvyListy, useColors } from '../theme';
 import { Lista } from '../ui/Lista';
 import RadekFilmu from '../ui/RadekFilmu';
 import { Radek, Sekce } from '../ui/Seznam';
@@ -15,6 +15,7 @@ const KLIC = 'filmovna.hledani';
 
 export default function Hledat() {
   const c = useColors();
+  const lista = useBarvyListy();
   const cesty = useCesty();
   const pole = useRef(null);
   const [q, setQ] = useState('');
@@ -105,7 +106,7 @@ export default function Hledat() {
         onCancelButtonPress={() => setQ('')}
         autoCapitalize="none"
         hideWhenScrolling={false}
-        tintColor={c.accent}
+        tintColor={lista.accent}
       />
       <Lista buttons={[{ icon: 'gearshape', label: 'Nastavení', onPress: cesty.nastaveni }]} />
       <ScrollView
