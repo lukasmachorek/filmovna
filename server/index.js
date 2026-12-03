@@ -10,6 +10,7 @@ import { movieBase } from './naming.js';
 import { Worker } from './worker.js';
 import { Discovery } from './discovery.js';
 import { SeerrSync, seerrUrl } from './seerr.js';
+import { VersionFinder } from './versions.js';
 
 const scrypt = promisify(scryptCallback);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,6 +44,7 @@ export async function createApp(options = {}) {
   const prehraj = options.prehraj || new Prehraj(store);
   const tmdb = options.tmdb || new Tmdb(store);
   const discovery = options.discovery || new Discovery(store, tmdb, options.jellyfinFetcher);
+  const versions = new VersionFinder(prehraj, tmdb, options.versions);
   const seerr = new SeerrSync(store, discovery, {fetcher: options.seerrFetcher, interval: options.seerrInterval});
   const worker = new Worker(store, prehraj, dataDir, moviesDir, options.workerDependencies);
   if (options.worker !== false) await worker.start();
@@ -74,7 +76,7 @@ export async function createApp(options = {}) {
       return { folder: e.name, title: match?.[1] || e.name, year: match ? Number(match[2]) : null, tmdbId: match?.[3] ? Number(match[3]) : null };
     }).sort((a, b) => a.title.localeCompare(b.title, 'cs'));
   }
-  const staticFiles = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/index.html', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8']], ['/styles.css', ['styles.css', 'text/css; charset=utf-8']], ['/icon.svg', ['icon.svg', 'image/svg+xml']], ['/fonts/inter-latin-ext.woff2', ['fonts/inter-latin-ext.woff2', 'font/woff2']], ['/fonts/inter-latin.woff2', ['fonts/inter-latin.woff2', 'font/woff2']]]);
+  const staticFiles = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/index.html', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8']], ['/styles.css', ['styles.css', 'text/css; charset=utf-8']], ['/icon.svg', ['icon.svg', 'image/svg+xml']], ['/fonts/inter-latin-ext.woff2', ['fonts/inter-latin-ext.woff2', 'font/woff2']], ['/fonts/inter-latin.woff2', ['fonts/inter-latin.woff2', 'font/woff2']], ['/fonts/bricolage-latin-ext.woff2', ['fonts/bricolage-latin-ext.woff2', 'font/woff2']], ['/fonts/bricolage-latin.woff2', ['fonts/bricolage-latin.woff2', 'font/woff2']]]);
   const server = http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -141,6 +143,11 @@ export async function createApp(options = {}) {
         const q = textField(url.searchParams.get('q'), 150); if (q.length < 2) throw new ApiError('Napiš alespoň 2 znaky.');
         const page = Math.min(50, Math.max(1, Math.trunc(Number(url.searchParams.get('page'))) || 1));
         return json(res, 200, await prehraj.search(q, page));
+      }
+      if (path === '/api/versions' && req.method === 'GET') {
+        const id = Number(url.searchParams.get('id'));
+        if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) throw new ApiError('Zadej platné TMDB ID filmu.');
+        return json(res, 200, await versions.find(id));
       }
       if (path === '/api/metadata' && req.method === 'GET') {
         if (url.searchParams.has('id')) {

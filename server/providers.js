@@ -77,6 +77,7 @@ export class Prehraj {
         }
         if (response.status === 429) throw new Error('Přehraj.to omezuje počet požadavků. Zkus to za chvíli.');
         if (response.status >= 400) throw new Error(`Přehraj.to je nedostupné (HTTP ${response.status}).`);
+        response.finalUrl = current.href;
         return response;
       }
       throw new Error('Příliš mnoho přesměrování Přehraj.to.');
@@ -108,12 +109,15 @@ export class Prehraj {
   }
   logout() { this.jar = new CookieJar(); this.store.setSecret('prehrajCookies', null); this.store.set('prehrajEmail', ''); }
   async search(query, page = 1) {
-    const url = `${BASE}/hledej/${encodeURIComponent(query)}?paginator-page=${page}`;
-    const html = await (await this.request(url)).text();
+    const url = `${BASE}/hledej/${encodeURIComponent(query)}${page > 1 ? `?videoListing-visualPaginator-page=${page}` : ''}`;
+    const response = await this.request(url);
+    const html = await response.text();
+    // Bez přihlášení přesměruje Přehraj.to další stránky na výzvu k přihlášení.
+    if (page > 1 && response.finalUrl?.includes('backlink=')) return { results: [], hasMore: false, page };
     const results = parseSearch(html);
     if (!results.length && /captcha|cf-chl-|just a moment/i.test(html)) throw new Error('Přehraj.to vyžaduje ověření v prohlížeči. Zkus hledání později.');
     const $ = load(html);
-    const next = $('a[rel="next"], .pagination a, .paginator a').map((_, el) => $(el).attr('href') || '').get().some(href => href.includes(`paginator-page=${page + 1}`));
+    const next = results.length > 0 && $('a[href*="aginator-page="]').map((_, el) => Number($(el).attr('href').match(/aginator-page=(\d+)/i)?.[1])).get().some(n => n > page);
     return { results, hasMore: next, page };
   }
   async resolve(url, signal) {
@@ -127,11 +131,11 @@ export class Prehraj {
 
 export class Tmdb {
   constructor(store, fetcher = fetch) { this.store = store; this.fetcher = fetcher; }
-  async request(path) {
+  async request(path, language = 'cs-CZ') {
     const token = this.store.secret('tmdbToken');
     if (!token) throw new Error('Pro hledání metadat vlož TMDB API Read Access Token v Nastavení.');
-    const response = await this.fetcher(`https://api.themoviedb.org/3${path}${path.includes('?') ? '&' : '?'}language=cs-CZ`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
-    if (!response.ok) throw new Error(response.status === 401 ? 'TMDB token není platný.' : 'TMDB je momentálně nedostupné.');
+    const response = await this.fetcher(`https://api.themoviedb.org/3${path}${path.includes('?') ? '&' : '?'}language=${language}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(response.status === 401 ? 'TMDB token není platný.' : response.status === 404 ? 'Film s tímto TMDB ID neexistuje.' : 'TMDB je momentálně nedostupné.');
     return response.json();
   }
   format(movie) {
@@ -139,6 +143,12 @@ export class Tmdb {
   }
   async search(query) { return (await this.request(`/search/movie?include_adult=false&query=${encodeURIComponent(query)}`)).results.map(m => this.format(m)); }
   async movie(id) { return this.format(await this.request(`/movie/${id}`)); }
+  // Český, anglický a původní název + alternativní názvy (CZ, SK, US, GB) pro hledání všech verzí.
+  async titles(id) {
+    const [cs, en] = await Promise.all([this.request(`/movie/${id}?append_to_response=alternative_titles`), this.request(`/movie/${id}`, 'en-US')]);
+    const altTitles = (cs.alternative_titles?.titles || []).filter(t => ['CZ', 'SK', 'US', 'GB'].includes(t.iso_3166_1)).map(t => t.title).filter(Boolean);
+    return { ...this.format(cs), englishTitle: en.title || cs.original_title || '', altTitles, imdbId: cs.imdb_id || null };
+  }
 }
 
 export function jellyfinHeaders(key) {
