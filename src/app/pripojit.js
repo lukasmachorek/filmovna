@@ -1,4 +1,4 @@
-// První spuštění: adresa Filmovny a heslo. Heslo zůstane jen v Klíčence tohoto telefonu.
+// První spuštění: adresa Filmovny (doma a nepovinně v Tailscale) a heslo. Heslo zůstane jen v Klíčence tohoto telefonu.
 import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -11,18 +11,20 @@ export default function Pripojit() {
   const c = useColors();
   const { setAuth } = useData();
   const [adresa, setAdresa] = useState(VYCHOZI_ADRESA);
+  const [tailscale, setTailscale] = useState('');
   const [heslo, setHeslo] = useState('');
   const [busy, setBusy] = useState(false);
   const [chyba, setChyba] = useState('');
+  const tailscaleRef = useRef(null);
   const hesloRef = useRef(null);
 
-  useEffect(() => { api.stav().then(s => setAdresa(s.adresa)).catch(() => {}); }, []);
+  useEffect(() => { api.stav().then(s => { setAdresa(s.adresa); setTailscale(s.tailscale); }).catch(() => {}); }, []);
 
   const pripojit = async () => {
     if (busy) return;
     setBusy(true); setChyba('');
     try {
-      await api.pripojit(adresa, heslo);
+      await api.pripojit(adresa, heslo, tailscale);
       setHeslo('');
       setAuth('in');
     } catch (err) {
@@ -46,7 +48,7 @@ export default function Pripojit() {
           <Text style={[type.footnote, s.label, { color: c.soft }]}>Připojení</Text>
           <View style={[s.card, { backgroundColor: c.card }]}>
             <View style={s.field}>
-              <Text style={[type.body, s.fieldName, { color: c.text }]}>Adresa</Text>
+              <Text style={[type.body, s.fieldName, { color: c.text }]}>Doma</Text>
               <TextInput
                 value={adresa}
                 onChangeText={setAdresa}
@@ -58,8 +60,28 @@ export default function Pripojit() {
                 keyboardType="url"
                 textContentType="URL"
                 returnKeyType="next"
+                onSubmitEditing={() => tailscaleRef.current?.focus()}
+                accessibilityLabel="Adresa Filmovny doma"
+              />
+            </View>
+            <View style={[s.sep, { backgroundColor: c.sep }]} />
+            <View style={s.field}>
+              <Text style={[type.body, s.fieldName, { color: c.text }]}>Tailscale</Text>
+              <TextInput
+                ref={tailscaleRef}
+                value={tailscale}
+                onChangeText={setTailscale}
+                style={pole}
+                placeholder="Nepovinné"
+                placeholderTextColor={c.soft}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                textContentType="URL"
+                returnKeyType="next"
                 onSubmitEditing={() => hesloRef.current?.focus()}
-                accessibilityLabel="Adresa Filmovny"
+                accessibilityLabel="Adresa Filmovny v Tailscale"
+                accessibilityHint="Nepovinné. Použije se mimo domov."
               />
             </View>
             <View style={[s.sep, { backgroundColor: c.sep }]} />
@@ -85,7 +107,7 @@ export default function Pripojit() {
           </View>
           {chyba ? <Text style={[type.footnote, s.error, { color: c.red }]} accessibilityLiveRegion="assertive">{chyba}</Text> : null}
           <Text style={[type.footnote, s.label, { color: c.soft }]}>
-            Doma přes Wi-Fi, mimo domov přes Tailscale. Heslo zůstane jen v tomhle telefonu.
+            Doma se Filmovna připojí přes Wi-Fi. Mimo domov přes Tailscale: zadej adresu, kterou má Filmovna v Tailscale (100.x.x.x nebo jméno končící .ts.net), a appka mezi nimi přepne sama. Heslo zůstane jen v tomhle telefonu.
           </Text>
 
           <Tlacitko title="Připojit" variant="prominent" full busy={busy} disabled={!adresa.trim() || !heslo} onPress={pripojit} style={s.button} />
@@ -104,7 +126,7 @@ const s = StyleSheet.create({
   label: { marginHorizontal: 16, marginTop: 18, marginBottom: 7 },
   card: { borderRadius: 22, overflow: 'hidden' },
   field: { flexDirection: 'row', alignItems: 'center', minHeight: 50, paddingLeft: 16, gap: 12 },
-  fieldName: { width: 72 },
+  fieldName: { width: 84 },
   input: { flex: 1, minHeight: 50, paddingRight: 16 },
   sep: { height: StyleSheet.hairlineWidth, marginLeft: 16 },
   error: { marginHorizontal: 16, marginTop: 8 },

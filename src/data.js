@@ -59,7 +59,8 @@ export function DataProvider({ children }) {
     let timer = null;
     const plan = () => { if (stahuje) timer = setTimeout(async () => { if (AppState.currentState === 'active') await nactiServer(); plan(); }, 3000); };
     plan();
-    const sub = AppState.addEventListener('change', s => { if (s === 'active') { nactiServer(); nactiKnihovnu(); } });
+    // Po návratu do appky může být telefon v jiné síti (doma ↔ venku): adresa se vybere znovu.
+    const sub = AppState.addEventListener('change', s => { if (s === 'active') { api.zmenaSite(); nactiServer(); nactiKnihovnu(); } });
     return () => { clearTimeout(timer); sub.remove(); };
   }, [auth, stahuje, nactiServer, nactiKnihovnu]);
 
