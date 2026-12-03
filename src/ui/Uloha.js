@@ -1,4 +1,4 @@
-// Řádek stahování: stav, průběh s procenty a jen skutečná čísla ze serveru. Zrušit / Opakovat.
+// Řádek stahování: stav, průběh s procenty a jen skutečná čísla ze serveru. Zrušit / Opakovat / Odstranit.
 import { StyleSheet, Text, View } from 'react-native';
 import { api } from '../api';
 import { useData } from '../data';
@@ -11,7 +11,7 @@ import { useToast } from './Toast';
 export default function Uloha({ job }) {
   const c = useColors();
   const toast = useToast();
-  const { nactiServer } = useData();
+  const { nactiServer, skryjUlohu, vratUlohu } = useData();
   const pct = procenta(job);
   const aktivni = AKTIVNI.includes(job.status);
   const chyba = job.status === 'failed';
@@ -20,6 +20,10 @@ export default function Uloha({ job }) {
   const akce = async name => {
     try { await api.uloha(job.id, name); await nactiServer(); }
     catch (err) { toast(err.message, { tone: 'error' }); }
+  };
+  const odstranit = () => {
+    skryjUlohu(job);
+    toast(`Odstraněno ze seznamu: ${job.movie?.title || 'stahování'}`, { action: { label: 'Vrátit', onPress: () => vratUlohu(job) } });
   };
 
   return (
@@ -57,9 +61,22 @@ export default function Uloha({ job }) {
             onConfirm: () => akce('cancel'),
           })}
         />
-      ) : job.status === 'failed' || job.status === 'cancelled' ? (
-        <Tlacitko title="Opakovat" icon="arrow.clockwise" size="small" onPress={() => akce('retry')} />
-      ) : null}
+      ) : (
+        <View style={s.buttons}>
+          {job.status === 'failed' || job.status === 'cancelled' ? (
+            <Tlacitko title="Opakovat" icon="arrow.clockwise" size="small" onPress={() => akce('retry')} />
+          ) : null}
+          <Tlacitko
+            title="Odstranit"
+            icon="trash"
+            size="small"
+            variant="destructive"
+            accessibilityLabel={`Odstranit ze seznamu: ${job.movie?.title || 'stahování'}`}
+            accessibilityHint="Film zmizí jen ze seznamu stahování, v knihovně zůstane."
+            onPress={odstranit}
+          />
+        </View>
+      )}
     </View>
   );
 }
@@ -67,6 +84,7 @@ export default function Uloha({ job }) {
 const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
   main: { flex: 1, gap: 4 },
+  buttons: { gap: 8, alignItems: 'stretch' },
   bold: { fontWeight: '600' },
   track: { height: 6, borderRadius: 3, overflow: 'hidden', marginTop: 2 },
   bar: { height: 6, borderRadius: 3 },

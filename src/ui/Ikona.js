@@ -9,7 +9,7 @@ const WEB = {
   'exclamationmark.triangle.fill': 'warning', 'play.fill': 'play_arrow', 'pause.fill': 'pause', clock: 'schedule',
   'wifi.exclamationmark': 'wifi_off', 'chevron.right': 'chevron_right', film: 'movie', 'film.stack.fill': 'video_library',
   'rectangle.stack.fill': 'style', sparkles: 'auto_awesome', 'tray.full.fill': 'inbox', 'star.fill': 'star',
-  'questionmark.circle': 'help', 'person.wave.2.fill': 'record_voice_over',
+  'questionmark.circle': 'help', 'person.wave.2.fill': 'record_voice_over', trash: 'delete',
 };
 
 export default function Ikona({ name, size = 22, color, weight = 'regular', style }) {

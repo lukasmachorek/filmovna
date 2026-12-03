@@ -1,10 +1,12 @@
 // Sdílený stav aplikace: přihlášení, uložené filmy, knihovna a fronta stahování.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { api } from './api';
+import { api, storage } from './api';
 import { AKTIVNI } from './format';
 
 const DataContext = createContext(null);
+const KLIC_SKRYTE = 'filmovna.skryteUlohy';
+const MAX_SKRYTYCH = 200;
 
 // Filmy, které už appka viděla (tipy, hledání, uložené) – detail se ukáže hned, bez čekání na server.
 const filmy = new Map();
@@ -18,13 +20,31 @@ export function DataProvider({ children }) {
   const [prefs, setPrefs] = useState({ list: [], loaded: false, error: null });
   const [library, setLibrary] = useState({ movies: [], shows: [], showsAvailable: false, loaded: false, error: null });
   const [server, setServer] = useState({ jobs: [], paused: false, watches: [], services: {}, loaded: false, error: null });
+  // Stahování odstraněná ze seznamu: { id: updatedAt }. Když se úloha později změní (třeba ji někdo
+  // spustí znovu na webu), má jiné updatedAt a v seznamu se zase ukáže.
+  const [skryte, setSkryte] = useState({});
   const prefsRef = useRef(prefs.list);
   prefsRef.current = prefs.list;
 
   useEffect(() => {
     api.stav().then(s => setAuth(s.pripojeno ? 'in' : 'out')).catch(() => setAuth('out'));
+    storage.get(KLIC_SKRYTE).then(v => { if (v) setSkryte(JSON.parse(v)); }).catch(() => {});
     return api.priOdhlaseni(() => setAuth('out'));
   }, []);
+
+  const ulozSkryte = useCallback(zmena => {
+    setSkryte(prev => {
+      const next = Object.fromEntries(Object.entries(zmena(prev)).slice(-MAX_SKRYTYCH));
+      storage.set(KLIC_SKRYTE, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+  /** Odstraní stahování ze seznamu v appce (na serveru zůstane). */
+  const skryjUlohu = useCallback(job => ulozSkryte(prev => ({ ...prev, [job.id]: job.updatedAt })), [ulozSkryte]);
+  const vratUlohu = useCallback(job => ulozSkryte(prev => {
+    const { [job.id]: _, ...rest } = prev;
+    return rest;
+  }), [ulozSkryte]);
 
   const nactiUlozene = useCallback(async () => {
     try {
@@ -88,7 +108,13 @@ export function DataProvider({ children }) {
   /** Vrátí film do stavu před poslední volbou. */
   const vratVolbu = useCallback((movie, previous) => (previous ? nastavVolbu(previous.movie, previous.status) : odeberVolbu(movie.tmdbId)), [nastavVolbu, odeberVolbu]);
 
+  const viditelne = useMemo(
+    () => ({ ...server, jobs: server.jobs.filter(j => skryte[j.id] !== j.updatedAt) }),
+    [server, skryte],
+  );
+
   const value = useMemo(() => {
+    const server = viditelne;
     const volba = id => prefs.list.find(p => p.movie.tmdbId === id) || null;
     /** Co o filmu víme: je v knihovně, stahuje se, hlídá se? */
     const vlastnictvi = id => {
@@ -99,9 +125,9 @@ export function DataProvider({ children }) {
     };
     return {
       auth, setAuth, prefs, library, server, volba, vlastnictvi,
-      nactiUlozene, nactiKnihovnu, nactiServer, nastavVolbu, odeberVolbu, vratVolbu,
+      nactiUlozene, nactiKnihovnu, nactiServer, nastavVolbu, odeberVolbu, vratVolbu, skryjUlohu, vratUlohu,
     };
-  }, [auth, prefs, library, server, nactiUlozene, nactiKnihovnu, nactiServer, nastavVolbu, odeberVolbu, vratVolbu]);
+  }, [auth, prefs, library, viditelne, nactiUlozene, nactiKnihovnu, nactiServer, nastavVolbu, odeberVolbu, vratVolbu, skryjUlohu, vratUlohu]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
