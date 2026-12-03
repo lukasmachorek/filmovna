@@ -1,6 +1,7 @@
 # Sestaví .ipa pro iPhone BEZ podpisu na Macu v cloudu GitHubu.
 # Podepíše ji až AltStore (nebo Sideloadly) na Windows tvým Apple ID (bezplatně, platí 7 dní).
-# Spuštění: GitHub → Actions → „iPhone aplikace“ → Run workflow. Hotový soubor je dole v „Artifacts“.
+# Spuštění: GitHub → Actions → „iPhone aplikace“ → Run workflow.
+# Hotová Filmovna.ipa je v Releases (vpravo na hlavní stránce repa) a taky dole v „Artifacts“ běhu.
 name: iPhone aplikace
 
 on:
@@ -10,6 +11,8 @@ jobs:
   ipa:
     runs-on: macos-latest
     timeout-minutes: 60
+    permissions:
+      contents: write # vydání releasu s .ipa
     steps:
       - uses: actions/checkout@v4
 
@@ -42,3 +45,14 @@ jobs:
           name: Filmovna-ipa
           path: Filmovna.ipa
           retention-days: 30
+
+      - name: Vydat jako release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERZE=$(node -p "require('./app.json').expo.version")
+          TAG="v${VERZE}-build.${{ github.run_number }}"
+          gh release create "$TAG" Filmovna.ipa \
+            --target "${{ github.sha }}" \
+            --title "Filmovna ${VERZE} (build ${{ github.run_number }})" \
+            --notes "Nepodepsaná aplikace pro iPhone. Stáhni Filmovna.ipa a nainstaluj ji přes AltStore, ten ji podepíše tvým Apple ID (zdarma, platí 7 dní)."
