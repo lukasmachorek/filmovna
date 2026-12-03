@@ -197,3 +197,27 @@ export class VersionFinder {
     return { movie, queries, scanned: found.size, files: results.reduce((sum, r) => sum + 1 + r.copies.length, 0), results, warnings: [...new Set(warnings)] };
   }
 }
+
+// ---------- nejlepší verze ----------
+// Pravidla: minimální jazyk (dabing / dabing nebo titulky / cokoliv), minimální kvalita a strop velikosti.
+export const BEST_DEFAULT = Object.freeze({ lang: 'dub', minRes: RES.FHD, maxGb: null });
+const LANG_MIN = { dub: LANG.CZ_PROBABLE, sub: LANG.SUB, any: LANG.OTHER };
+export function bestRules(input = {}) {
+  const lang = Object.hasOwn(LANG_MIN, input?.lang) ? input.lang : BEST_DEFAULT.lang;
+  const minRes = [RES.SD, RES.HD, RES.FHD, RES.UHD].includes(Number(input?.minRes)) ? Number(input.minRes) : BEST_DEFAULT.minRes;
+  const max = Number(input?.maxGb);
+  const maxGb = input?.maxGb != null && input.maxGb !== '' && Number.isFinite(max) && max > 0 && max <= 500 ? Math.round(max * 10) / 10 : null;
+  return { lang, minRes, maxGb };
+}
+// Výsledky jsou už seřazené (jazyk → kvalita → velikost), takže první vyhovující je nejlepší.
+export function pickBest(results, rules) {
+  const r = bestRules(rules);
+  return results.find(v => v.res > RES.CAM && v.lang >= LANG_MIN[r.lang] && !(r.lang !== 'any' && v.lang === LANG.SK_DUB) && v.res >= r.minRes && (!r.maxGb || !v.sizeGb || v.sizeGb <= r.maxGb)) || null;
+}
+export function describeVersion(v) {
+  return [v.lang === LANG.OTHER ? 'jazyk neuveden' : v.langLabel, v.resEstimated ? `~${v.resLabel}` : v.resLabel, v.size].filter(Boolean).join(' · ');
+}
+export function describeRules(rules) {
+  const r = bestRules(rules);
+  return [{ dub: 'CZ dabing', sub: 'CZ dabing nebo titulky', any: 'jakýkoliv jazyk' }[r.lang], `od ${RES_LABELS[r.minRes] === 'SD?' ? 'SD' : RES_LABELS[r.minRes]}`, r.maxGb ? `do ${String(r.maxGb).replace('.', ',')} GB` : ''].filter(Boolean).join(', ');
+}

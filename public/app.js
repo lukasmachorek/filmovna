@@ -21,6 +21,9 @@ const icons = {
   heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/>',
   discover: '<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5Z"/>',
   undo: '<path d="M9 7 4 12l5 5"/><path d="M4 12h11a5 5 0 0 1 0 10h-3"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  tv: '<rect x="3" y="6" width="18" height="13"/><path d="m8 2 4 4 4-4"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4Z"/><path d="M10 21h4"/>',
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name] || icons.film}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -34,8 +37,8 @@ const activeStates = ['queued', 'resolving', 'downloading', 'verifying', 'import
 const stateNames = { queued: 'Ve frontě', resolving: 'Připravuji stažení', downloading: 'Stahuji', verifying: 'Kontroluji video', importing: 'Ukládám na NAS', done: 'Dokončeno', failed: 'Vyžaduje pozornost', cancelled: 'Zrušeno' };
 let state = { jobs: [], services: {}, config: {}, disk: {}, paused: false };
 let route = location.hash.slice(1) || 'search';
-let search = { query: '', results: [], page: 1, hasMore: false, busy: false, error: '', performed: false, filter: 'all', lang: 'all', mode: 'text', versions: null, tmdbId: null, printed: false, kind: 'films', films: null, fromPicker: false };
-let libraryMovies = []; let libraryLoaded = false; let libraryError = '';
+let search = { query: '', results: [], page: 1, hasMore: false, busy: false, error: '', performed: false, filter: 'all', lang: 'all', mode: 'text', versions: null, tmdbId: null, printed: false, kind: 'films', films: null, shows: null, fromPicker: false, showId: null, show: null, season: null, seasonData: null, seasonBusy: false };
+let libraryMovies = []; let libraryShows = []; let showsAvailable = false; let libraryLoaded = false; let libraryError = '';
 let jobFilter = 'active'; let source = null; let metadata = []; let selectedMovie = null; let lastSync = 0; let lastPreferencesSync = 0; let syncing = false; let loggedIn = false; let searchRun = 0;
 let taste = { movies: [], preferences: [], loading: false, loaded: false, error: '', warning: '', library: null, personalized: false, page: 1, busy: false, undo: null, fetchedAt: 0 };
 let savedFilter = 'saved'; let savedQuery = ''; let discoverySelection = null; let tasteRun = 0;
@@ -83,6 +86,39 @@ function qualityLevel(text) {
 }
 function qmark(level, label) { return `<span class="qmark" data-level="${level}" role="img" aria-label="Kvalita ${esc(label || 'neuvedena')}" title="${esc(label || 'Kvalita neuvedena')}"><i></i><i></i><i></i><i></i></span>`; }
 function catalogNo(id) { return id ? `<span class="catalog">TMDB ${esc(id)}</span>` : ''; }
+function ago(iso) {
+  const s = (Date.now() - Date.parse(iso)) / 1000; if (!Number.isFinite(s)) return '';
+  if (s < 90) return 'právě teď'; if (s < 3600) return `před ${Math.round(s / 60)} min`; if (s < 86400) return `před ${Math.round(s / 3600)} h`;
+  return `před ${plural(Math.round(s / 86400), 'dnem', 'dny', 'dny')}`;
+}
+function until(iso) {
+  const s = (Date.parse(iso) - Date.now()) / 1000; if (!Number.isFinite(s)) return '';
+  if (s < 90) return 'brzy'; if (s < 3600) return `za ${Math.round(s / 60)} min`; if (s < 86400) return `za ${Math.round(s / 3600)} h`;
+  return `za ${Math.round(s / 86400)} d`;
+}
+const langNames = { cs: 'čeština', sk: 'slovenština', eng: 'angličtina', en: 'angličtina', ger: 'němčina', deu: 'němčina', fre: 'francouzština', fra: 'francouzština', spa: 'španělština', ita: 'italština', pol: 'polština', rus: 'ruština', jpn: 'japonština', kor: 'korejština' };
+function langName(code) { return langNames[code] || code || 'neoznačeno'; }
+const pad2 = n => String(n).padStart(2, '0');
+// ---------- už to máš ----------
+function ownedInfo(id) {
+  if (!id) return null;
+  const lib = libraryMovies.find(m => m.tmdbId === id);
+  const active = state.jobs.find(j => j.movie?.tmdbId === id && j.kind !== 'episode' && activeStates.includes(j.status));
+  if (!lib && !active) return null;
+  return { library: !!lib, qualities: [...new Set((lib?.files || []).map(f => f.quality).filter(Boolean))], active };
+}
+function ownedText(info) {
+  if (!info) return '';
+  const parts = [];
+  if (info.library) parts.push(info.qualities.length ? `V knihovně už máš ${info.qualities.join(', ')}` : 'Složku s tímhle filmem už v knihovně máš');
+  if (info.active) parts.push(info.active.status === 'queued' ? 'Jedna verze už čeká ve frontě' : 'Jedna verze se právě stahuje');
+  return parts.join('. ') + '.';
+}
+function ownedNote(id, extra = 'Další verze se uloží vedle.') { const info = ownedInfo(id); return info ? `<p class="owned-note">${icon('check')}<span>${esc(ownedText(info))} ${esc(extra)}</span></p>` : ''; }
+// ---------- hlídání ----------
+const watchStates = { waiting: 'Hlídám', checking: 'Kontroluji', found: 'Našel jsem', queued: 'Ve frontě', error: 'Chyba kontroly' };
+function watchOf(id) { return (state.watches || []).find(w => w.tmdbId === id) || null; }
+function watchStatus(w) { return `${watchStates[w.status] || 'Hlídám'}${w.checkedAt ? `, naposledy ${ago(w.checkedAt)}` : ''}`; }
 
 async function api(path, options = {}) {
   const response = await fetch('/api' + path, { ...options, headers: { 'Content-Type': 'application/json', 'X-Filmovna': '1', ...options.headers }, ...(options.body ? { body: JSON.stringify(options.body) } : {}) });
@@ -116,7 +152,7 @@ function tasteMovies() {
 function rating(movie) { return movie.rating ? `${Number(movie.rating).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })}/10` : ''; }
 function movieTile(movie, saved = false) {
   const disabled = taste.busy || taste.loading ? 'disabled' : '';
-  return `<article class="tile"><button class="tile-open" data-action="find-movie" data-id="${movie.tmdbId}" aria-label="Najít všechny verze filmu ${esc(movie.title)}"><span class="tile-poster">${poster(movie)}</span><span class="tile-title">${esc(movie.title)}</span><span class="tile-facts">${[movie.year || 'Rok neuveden', rating(movie)].filter(Boolean).join(' · ')}</span></button>${!saved && movie.reason ? `<p class="tile-reason">${esc(movie.reason)}</p>` : ''}<button class="button small ${saved ? '' : 'outline'}" data-action="${saved ? 'taste-remove' : 'taste-vote'}" data-id="${movie.tmdbId}" data-status="saved" ${disabled}>${icon(saved ? 'close' : 'heart')}${saved ? 'Odebrat' : 'Chci vidět'}</button></article>`;
+  return `<article class="tile"><button class="tile-open" data-action="find-movie" data-id="${movie.tmdbId}" aria-label="Najít všechny verze filmu ${esc(movie.title)}"><span class="tile-poster">${poster(movie)}</span><span class="tile-title">${esc(movie.title)}</span><span class="tile-facts">${[movie.year || 'Rok neuveden', rating(movie)].filter(Boolean).join(' · ')}</span>${ownedInfo(movie.tmdbId)?.library ? '<span class="tile-flag">V knihovně</span>' : watchOf(movie.tmdbId) ? '<span class="tile-flag watch">Hlídám</span>' : ''}</button>${!saved && movie.reason ? `<p class="tile-reason">${esc(movie.reason)}</p>` : ''}<span class="tile-actions"><button class="button small ${saved ? '' : 'outline'}" data-action="${saved ? 'taste-remove' : 'taste-vote'}" data-id="${movie.tmdbId}" data-status="saved" ${disabled}>${icon(saved ? 'close' : 'heart')}${saved ? 'Odebrat' : 'Chci vidět'}</button>${saved && !watchOf(movie.tmdbId) && !ownedInfo(movie.tmdbId)?.library ? `<button class="button small text" data-action="watch" data-id="${movie.tmdbId}">Hlídat</button>` : ''}</span></article>`;
 }
 function recommendationsHome() {
   if (!taste.loaded && taste.loading) return `<section class="home-block"><h2 class="display-m">mohlo by tě bavit</h2><div class="tile-grid">${'<div class="tile skeleton"><span class="tile-poster"></span><span class="sk-line"></span></div>'.repeat(6)}</div></section>`;
@@ -130,13 +166,20 @@ function discoverContent() {
   const undo = `<button class="button text" data-action="taste-undo" ${!taste.undo || disabled ? 'disabled' : ''}>${icon('undo')} Vrátit poslední volbu</button>`;
   if (!movie) return `${tasteNotice()}${empty('Tenhle výběr máš prohlédnutý.', 'Načti další filmy, nebo se vrať ke svým uloženým tipům.', `<button class="button primary" data-action="taste-more" ${disabled}>Načíst další filmy</button><a class="button" href="#saved">Uložené filmy</a>`)}<div class="discovery-foot">${undo}</div>`;
   const others = [movie.originalTitle].filter(t => t && t !== movie.title);
-  return `${tasteNotice()}<article class="plate discovery" data-swipe-id="${movie.tmdbId}" aria-label="${esc(movie.title)}"><div class="discovery-poster">${poster(movie, true)}</div><div class="discovery-copy"><p class="plate-no">${catalogNo(movie.tmdbId)}<span>${esc(movie.reason || 'Tip z TMDB')}</span></p><h2 class="plate-title" data-len="${titleLength(movie.title)}">${esc(movie.title)}</h2>${others.length ? `<p class="plate-alt">${esc(others.join(' · '))}</p>` : ''}<p class="plate-facts">${[movie.year, movie.runtime ? `${movie.runtime} min` : '', rating(movie) ? `${rating(movie)} na TMDB` : '', movie.genreNames?.join(' / ')].filter(Boolean).map(f => `<span>${esc(f)}</span>`).join('')}</p><p class="discovery-overview" tabindex="0" aria-label="Popis filmu">${esc(movie.overview || 'Popis tohoto filmu zatím není dostupný.')}</p><div class="discovery-actions"><button class="button on-plate" data-action="taste-vote" data-id="${movie.tmdbId}" data-status="dismissed" ${disabled}>${icon('close')} Nezajímá</button><button class="button primary" data-action="taste-vote" data-id="${movie.tmdbId}" data-status="saved" ${disabled}>${icon('heart')} Chci vidět</button></div></div></article><div class="discovery-foot">${undo}<p>Potáhni vlevo pro Nezajímá, vpravo pro Chci vidět. Fungují i šipky na klávesnici.</p></div>`;
+  return `${tasteNotice()}<article class="plate discovery" data-swipe-id="${movie.tmdbId}" aria-label="${esc(movie.title)}"><div class="discovery-poster">${poster(movie, true)}</div><div class="discovery-copy"><p class="plate-no">${catalogNo(movie.tmdbId)}<span>${esc(movie.reason || 'Tip z TMDB')}</span></p><h2 class="plate-title" data-len="${titleLength(movie.title)}">${esc(movie.title)}</h2>${others.length ? `<p class="plate-alt">${esc(others.join(' · '))}</p>` : ''}${ownedInfo(movie.tmdbId)?.library ? '<p class="plate-owned">Už máš v knihovně</p>' : ''}<p class="plate-facts">${[movie.year, movie.runtime ? `${movie.runtime} min` : '', rating(movie) ? `${rating(movie)} na TMDB` : '', movie.genreNames?.join(' / ')].filter(Boolean).map(f => `<span>${esc(f)}</span>`).join('')}</p><p class="discovery-overview" tabindex="0" aria-label="Popis filmu">${esc(movie.overview || 'Popis tohoto filmu zatím není dostupný.')}</p><div class="discovery-actions"><button class="button on-plate" data-action="taste-vote" data-id="${movie.tmdbId}" data-status="dismissed" ${disabled}>${icon('close')} Nezajímá</button><button class="button primary" data-action="taste-vote" data-id="${movie.tmdbId}" data-status="saved" ${disabled}>${icon('heart')} Chci vidět</button></div></div></article><div class="discovery-foot">${undo}<p>Potáhni vlevo pro Nezajímá, vpravo pro Chci vidět. Fungují i šipky na klávesnici.</p></div>`;
 }
 function discoverPage() {
   const savedCount = taste.preferences.filter(p => p.status === 'saved').length;
   return `${heading('objevovat', 'Vpravo si film uložíš na později. Vlevo ho vyřadíš z dalších tipů.', `<button class="button" data-action="taste-refresh" ${taste.loading ? 'disabled' : ''}>${icon('refresh')} Obnovit tipy</button>`)}<p class="summary-line">${taste.library?.configured ? `${taste.library.count.toLocaleString('cs-CZ')} filmů v Jellyfinu · ${taste.library.identified.toLocaleString('cs-CZ')} s TMDB ID · ` : ''}<a class="text-link" href="#saved">${plural(savedCount, 'uložený tip', 'uložené tipy', 'uložených tipů')}</a></p><div id="discovery-content" aria-live="polite" aria-busy="${taste.loading || taste.busy}">${discoverContent()}</div>`;
 }
+function watchRows() {
+  const query = savedQuery.toLocaleLowerCase('cs');
+  const list = (state.watches || []).filter(w => `${w.movie.title} ${w.movie.originalTitle || ''}`.toLocaleLowerCase('cs').includes(query));
+  if (!list.length) return empty(savedQuery ? 'Tenhle film nehlídáš.' : 'Zatím nic nehlídáš.', savedQuery ? 'Zkus jiný název.' : 'Když film ještě nemá verzi podle tvých pravidel, otevři jeho verze a zvol Hlídat film. Filmovna ho bude pravidelně hledat a ozve se.', '<a class="button" href="#search">Hledat filmy</a>');
+  return `<ul class="rows watch-rows">${list.map(w => { const id = w.tmdbId; const due = ['waiting', 'error'].includes(w.status); return `<li class="row watch-row is-${esc(w.status)}"><span class="watch-state">${esc(watchStates[w.status] || 'Hlídám')}</span><span class="row-main"><button class="row-title row-link" data-action="find-watch" data-id="${id}">${esc(w.movie.title)} <span class="faint">(${esc(w.movie.year || '—')})</span></button><span class="row-sub">${esc(w.message || '')}</span><span class="row-sub">${w.checkedAt ? `Naposledy ${ago(w.checkedAt)}` : 'Ještě nekontrolováno'}${due && w.nextCheck ? ` · další kontrola ${until(w.nextCheck)}` : ''}${w.found && w.status !== 'queued' ? ` · ${openLink(w.found, 'Ověřit na Přehraj.to')}` : ''}</span></span><span class="row-actions">${w.status === 'found' ? `<button class="button small primary" data-action="watch-download" data-id="${id}">${icon('download')} Stáhnout</button>` : ''}<label class="toggle"><input type="checkbox" data-change="watch-auto" data-id="${id}" ${w.auto ? 'checked' : ''}><span>Stáhnout sám</span></label><button class="button small" data-action="watch-check" data-id="${id}" ${w.status === 'checking' ? 'disabled' : ''}>${icon('refresh')} Zkontrolovat</button><button class="button small text" data-action="unwatch" data-id="${id}">Přestat hlídat</button></span></li>`; }).join('')}</ul>`;
+}
 function savedContent() {
+  if (savedFilter === 'watch') return watchRows();
   const preferences = taste.preferences.filter(p => p.status === savedFilter);
   const rows = preferences.filter(p => `${p.movie.title} ${p.movie.originalTitle || ''}`.toLocaleLowerCase('cs').includes(savedQuery.toLocaleLowerCase('cs')));
   if (!taste.loaded && taste.loading) return loading('Načítám tvůj seznam…');
@@ -145,8 +188,9 @@ function savedContent() {
   if (savedFilter === 'saved') return `<div class="tile-grid">${rows.map(p => movieTile(p.movie, true)).join('')}</div>`;
   return `<ul class="rows">${rows.map(p => `<li class="row dismissed-row"><span class="row-main"><span class="row-title">${esc(p.movie.title)}</span><span class="row-sub">${esc(p.movie.year || '')}</span></span><span class="row-actions"><button class="button small" data-action="taste-vote" data-id="${p.movie.tmdbId}" data-status="saved" ${disabled}>${icon('heart')} Chci vidět</button><button class="button small text" data-action="taste-remove" data-id="${p.movie.tmdbId}" ${disabled}>Vrátit do tipů</button></span></li>`).join('')}</ul>`;
 }
+function savedCount(key) { return key === 'watch' ? (state.watches || []).length : taste.preferences.filter(p => p.status === key).length; }
 function savedPage() {
-  return `${heading('uložené', 'Klepni na film a najdi všechny jeho verze na Přehraj.to. Seznam máte společný na telefonu i počítači.', `<a class="button" href="#discover">${icon('discover')} Objevovat</a>`)}<div class="toolbar"><div class="tabs" role="group" aria-label="Seznam filmů">${[['saved', 'Chci vidět'], ['dismissed', 'Nezajímá']].map(([key, label]) => `<button class="tab" aria-pressed="${savedFilter === key}" data-action="saved-filter" data-filter="${key}">${label}<span class="count">${taste.preferences.filter(p => p.status === key).length}</span></button>`).join('')}</div><label class="field-inline"><span class="sr-only">Hledat v uložených filmech</span><input type="search" id="saved-query" placeholder="Hledat v seznamu…" value="${esc(savedQuery)}"></label></div>${taste.error ? `<p class="notice negative" role="alert">${esc(taste.error)} <button class="button text" data-action="taste-refresh">Zkusit znovu</button></p>` : ''}<div id="saved-content">${savedContent()}</div><p class="fine">Odebráním ze seznamu se žádný film z NASu ani z Jellyfinu nesmaže.</p>`;
+  return `${heading('uložené', 'Klepni na film a najdi všechny jeho verze na Přehraj.to. Seznam máte společný na telefonu i počítači.', `<a class="button" href="#discover">${icon('discover')} Objevovat</a>`)}<div class="toolbar"><div class="tabs" role="group" aria-label="Seznam filmů">${[['saved', 'Chci vidět'], ['watch', 'Hlídám'], ['dismissed', 'Nezajímá']].map(([key, label]) => `<button class="tab" aria-pressed="${savedFilter === key}" data-action="saved-filter" data-filter="${key}">${label}<span class="count">${savedCount(key)}</span></button>`).join('')}</div><label class="field-inline"><span class="sr-only">Hledat v uložených filmech</span><input type="search" id="saved-query" placeholder="Hledat v seznamu…" value="${esc(savedQuery)}"></label></div>${taste.error ? `<p class="notice negative" role="alert">${esc(taste.error)} <button class="button text" data-action="taste-refresh">Zkusit znovu</button></p>` : ''}<div id="saved-content">${savedContent()}</div><p class="fine">Odebráním ze seznamu se žádný film z NASu ani z Jellyfinu nesmaže.</p>`;
 }
 function renderTaste() {
   if (!loggedIn) return;
@@ -201,7 +245,7 @@ async function undoTaste() {
 
 // ---------- hledání všech verzí podle TMDB ID ----------
 async function findMovie(id) {
-  const movie = tasteMovie(id); if (!movie) return;
+  const movie = tasteMovie(id) || watchOf(id)?.movie; if (!movie) return;
   search.mode = 'tmdb'; route = 'search';
   if (location.hash !== '#search') history.pushState(null, '', '#search');
   render(); window.scrollTo(0, 0);
@@ -210,8 +254,12 @@ async function findMovie(id) {
 // TMDB ID z odkazu themoviedb.org, z „tmdb 27205“ nebo z čísla v režimu TMDB ID.
 function tmdbId(query, mode = search.mode) {
   const text = String(query).trim();
-  if (/themoviedb\.org\/(?:[a-z-]+\/)?tv\//i.test(text)) throw new Error('Tohle je seriál. Filmovna stahuje jen filmy.');
   const match = text.match(/themoviedb\.org\/(?:[a-z]{2}(?:-[A-Z]{2})?\/)?movie\/(\d{1,10})/i) || text.match(/^tmdb(?:id)?\s*[:#-]?\s*(\d{1,10})$/i) || (mode === 'tmdb' ? text.match(/^(\d{1,10})$/) : null);
+  const id = match ? Number(match[1]) : null;
+  return id && id <= 2147483647 ? id : null;
+}
+function tmdbTvId(query) {
+  const match = String(query).trim().match(/themoviedb\.org\/(?:[a-z]{2}(?:-[A-Z]{2})?\/)?tv\/(\d{1,10})/i) || String(query).trim().match(/^(?:tv|serial|seriál)\s*[:#-]?\s*(\d{1,10})$/i);
   const id = match ? Number(match[1]) : null;
   return id && id <= 2147483647 ? id : null;
 }
@@ -219,7 +267,7 @@ function updateSearchContent() { if (route === 'search' && $('#search-content'))
 async function performVersions(id, movie = null, fromPicker = false) {
   discoverySelection = movie || { tmdbId: id };
   const run = ++searchRun;
-  search = { ...search, ...(fromPicker ? {} : { mode: 'tmdb', query: String(id), films: null }), fromPicker, tmdbId: id, busy: true, error: '', performed: true, results: [], page: 1, hasMore: false, filter: 'all', lang: 'all', versions: null, printed: false, pending: movie };
+  search = { ...search, ...(fromPicker ? {} : { mode: 'tmdb', query: String(id), films: null, shows: null }), fromPicker, showId: null, tmdbId: id, busy: true, error: '', performed: true, results: [], page: 1, hasMore: false, filter: 'all', lang: 'all', versions: null, printed: false, pending: movie };
   syncSearchForm(); updateSearchContent();
   try {
     const result = await api(`/versions?id=${id}`);
@@ -232,27 +280,40 @@ async function performVersions(id, movie = null, fromPicker = false) {
 // Název → filmy z TMDB → vybraný film → všechny verze.
 async function performFilms(query) {
   const run = ++searchRun;
-  search = { ...search, mode: 'text', query: query.trim(), kind: 'films', films: null, fromPicker: false, busy: true, error: '', performed: true, results: [], page: 1, hasMore: false, filter: 'all', lang: 'all', versions: null, tmdbId: null };
+  search = { ...search, mode: 'text', query: query.trim(), kind: 'films', films: null, shows: null, fromPicker: false, showId: null, busy: true, error: '', performed: true, results: [], page: 1, hasMore: false, filter: 'all', lang: 'all', versions: null, tmdbId: null };
   updateSearchContent();
   try {
-    const result = await api(`/metadata?q=${encodeURIComponent(search.query)}`);
+    const [films, shows] = await Promise.allSettled([api(`/metadata?q=${encodeURIComponent(search.query)}`), api(`/tv/search?q=${encodeURIComponent(search.query)}`)]);
     if (run !== searchRun) return;
-    search.films = result.movies.slice(0, 12);
+    if (films.status === 'rejected' && shows.status === 'rejected') throw films.reason;
+    search.films = films.status === 'fulfilled' ? films.value.movies.slice(0, 12) : [];
+    search.shows = shows.status === 'fulfilled' ? shows.value.shows.slice(0, 6) : [];
   } catch (err) { if (run === searchRun) search.error = err.message; }
   finally { if (run === searchRun) { search.busy = false; updateSearchContent(); } }
 }
 function pickRow(movie, index) {
   const original = movie.originalTitle && movie.originalTitle.toLocaleLowerCase('cs') !== movie.title.toLocaleLowerCase('cs') ? movie.originalTitle : '';
   const facts = [movie.year || 'rok neuveden', original, rating(movie)].filter(Boolean);
-  const owned = libraryMovies.some(m => m.tmdbId === movie.tmdbId);
-  return `<li><button class="pick" data-action="pick-film" data-index="${index}" aria-label="Najít všechny verze filmu ${esc(movie.title)}${movie.year ? ` (${esc(movie.year)})` : ''}"><span class="pick-poster">${movie.poster ? `<img src="${esc(movie.poster)}" alt="" width="342" height="513" loading="lazy" referrerpolicy="no-referrer">` : icon('film')}</span><span class="pick-main"><span class="pick-title">${esc(movie.title)}</span><span class="pick-facts">${facts.map(f => `<span>${esc(f)}</span>`).join('')}${catalogNo(movie.tmdbId)}</span>${movie.overview ? `<span class="pick-overview">${esc(movie.overview)}</span>` : ''}${owned ? '<span class="pick-owned">Už máš v knihovně</span>' : ''}</span><span class="pick-go">Najít verze ${icon('arrow')}</span></button></li>`;
+  const owned = ownedInfo(movie.tmdbId);
+  return `<li><button class="pick" data-action="pick-film" data-index="${index}" aria-label="Najít všechny verze filmu ${esc(movie.title)}${movie.year ? ` (${esc(movie.year)})` : ''}"><span class="pick-poster">${movie.poster ? `<img src="${esc(movie.poster)}" alt="" width="342" height="513" loading="lazy" referrerpolicy="no-referrer">` : icon('film')}</span><span class="pick-main"><span class="pick-title">${esc(movie.title)}</span><span class="pick-facts">${facts.map(f => `<span>${esc(f)}</span>`).join('')}${catalogNo(movie.tmdbId)}</span>${movie.overview ? `<span class="pick-overview">${esc(movie.overview)}</span>` : ''}${owned ? `<span class="pick-owned">${esc(ownedText(owned))}</span>` : ''}</span><span class="pick-go">Najít verze ${icon('arrow')}</span></button></li>`;
+}
+function showPickRow(show, index) {
+  const original = show.originalTitle && show.originalTitle.toLocaleLowerCase('cs') !== show.title.toLocaleLowerCase('cs') ? show.originalTitle : '';
+  const facts = [show.year ? `seriál od ${show.year}` : 'seriál', original, rating(show)].filter(Boolean);
+  const owned = libraryShows.some(s => s.tmdbId === show.tmdbId);
+  return `<li><button class="pick" data-action="pick-show" data-index="${index}" aria-label="Vybrat díly seriálu ${esc(show.title)}"><span class="pick-poster">${show.poster ? `<img src="${esc(show.poster)}" alt="" width="342" height="513" loading="lazy" referrerpolicy="no-referrer">` : icon('tv')}</span><span class="pick-main"><span class="pick-title">${esc(show.title)}</span><span class="pick-facts">${facts.map(f => `<span>${esc(f)}</span>`).join('')}${catalogNo(show.tmdbId)}</span>${show.overview ? `<span class="pick-overview">${esc(show.overview)}</span>` : ''}${owned ? '<span class="pick-owned">Složku s tímhle seriálem už máš.</span>' : ''}</span><span class="pick-go">Vybrat díly ${icon('arrow')}</span></button></li>`;
 }
 function filmsContent() {
   if (search.busy) return `<div class="picks-head"><h2 class="display-s">hledám film…</h2><p>Hledám „${esc(search.query)}“ v TMDB.</p></div><ol class="picks skeleton">${'<li><span class="pick"><span class="pick-poster sk-poster"></span><span class="pick-main"><span class="sk-line"></span><span class="sk-line short"></span></span></span></li>'.repeat(4)}</ol>`;
-  const films = search.films || [];
+  const films = search.films || []; const shows = search.shows || [];
   const files = `<button class="button" data-action="search-files">${icon('search')} Hledat soubory na Přehraj.to</button>`;
-  if (!films.length) return empty('takový film nenacházím', `Pro „${search.query}“ TMDB nic nenašlo. Zkus původní nebo anglický název, případně prohledej rovnou soubory na Přehraj.to.`, `${files}<button class="button" data-action="direct-link">${icon('link')} Vložit odkaz</button>`);
-  return `<div class="picks-head"><h2 class="display-s">který film myslíš?</h2><p>${plural(films.length, 'film', 'filmy', 'filmů')} pro „${esc(search.query)}“. Vyber ten pravý a najdu všechny jeho verze na Přehraj.to, česky, anglicky i v originále.</p></div><ol class="picks">${films.map(pickRow).join('')}</ol><p class="picks-foot">Hledaný film tu není? <button class="button text" data-action="search-files">Hledat soubory na Přehraj.to</button> nebo <button class="button text" data-action="direct-link">vlož odkaz</button>.</p>`;
+  if (!films.length && !shows.length) return empty('takový film nenacházím', `Pro „${search.query}“ TMDB nic nenašlo. Zkus původní nebo anglický název, případně prohledej rovnou soubory na Přehraj.to.`, `${files}<button class="button" data-action="direct-link">${icon('link')} Vložit odkaz</button>`);
+  const filmList = films.length ? `<ol class="picks">${films.map(pickRow).join('')}</ol>` : '';
+  const showList = shows.length ? `<div class="picks-sub"><h3 class="display-xs">seriály</h3><p>Vyber seriál a sérii, najdu všechny její díly.</p></div><ol class="picks">${shows.map(showPickRow).join('')}</ol>` : '';
+  const showsFirst = shows.length && (!films.length || (shows[0].popularity || 0) > (films[0].popularity || 0) * 1.5);
+  const filmsHead = showsFirst && films.length ? '<div class="picks-sub"><h3 class="display-xs">filmy</h3></div>' : '';
+  const count = [films.length ? plural(films.length, 'film', 'filmy', 'filmů') : '', shows.length ? plural(shows.length, 'seriál', 'seriály', 'seriálů') : ''].filter(Boolean).join(' a ');
+  return `<div class="picks-head"><h2 class="display-s">${films.length && shows.length ? 'co myslíš?' : films.length ? 'který film myslíš?' : 'který seriál myslíš?'}</h2><p>${count} pro „${esc(search.query)}“. Vyber ten pravý a najdu všechny verze na Přehraj.to, česky, anglicky i v originále.</p></div>${showsFirst ? showList + filmsHead + filmList : filmList + showList}<p class="picks-foot">Hledaný film tu není? <button class="button text" data-action="search-files">Hledat soubory na Přehraj.to</button> nebo <button class="button text" data-action="direct-link">vlož odkaz</button>.</p>`;
 }
 function sourceById(id) {
   for (const r of search.results) { if (r.id === id) return r; const copy = r.copies?.find(c => c.id === id); if (copy) return { ...copy, langLabel: r.langLabel, resLabel: r.resLabel }; }
@@ -275,9 +336,17 @@ function chips(name, list, current, rows) {
 function langClass(lang) { return lang >= 4 ? 'dub' : lang === 3 ? 'sub' : lang === 0 ? 'none' : ''; }
 function versionRow(v, index) {
   const copies = v.copies?.length ? `<details class="copies"><summary>${plural(v.copies.length, 'další kopie', 'další kopie', 'dalších kopií')} stejného souboru</summary><ul>${v.copies.map(c => `<li><span>${esc(c.title)}</span><span class="copy-actions">${openLink(c, 'Přehraj.to')}<button class="button small text" data-action="choose-source" data-id="${esc(c.id)}">Stáhnout tuto</button></span></li>`).join('')}</ul></details>` : '';
-  return `<li class="version"><span class="v-quality">${qmark(v.res, v.resLabel)}<span class="v-res">${esc(v.resEstimated ? `~${v.resLabel}` : v.resLabel)}${v.resEstimated ? '<span class="estimate">odhad</span>' : ''}</span></span><span class="v-lang ${langClass(v.lang)}">${esc(v.lang === 0 ? 'Jazyk neuveden' : v.langLabel)}</span><span class="v-main"><span class="v-title">${esc(v.title)}</span><span class="v-source">${v.sourceType ? `<span>${esc(v.sourceType)}</span>` : ''}${openLink(v)}</span>${copies}</span><span class="v-size">${esc(v.size || '—')}</span><span class="v-time">${esc(v.duration || '—')}</span><button class="button ${index === 0 ? 'primary' : ''}" data-action="choose-source" data-id="${esc(v.id)}" aria-label="Stáhnout ${esc(v.title)}">${icon('download')}<span>Stáhnout</span></button></li>`;
+  const best = v.id === search.versions?.best;
+  return `<li class="version${best ? ' is-best' : ''}"><span class="v-quality">${qmark(v.res, v.resLabel)}<span class="v-res">${esc(v.resEstimated ? `~${v.resLabel}` : v.resLabel)}${v.resEstimated ? '<span class="estimate">odhad</span>' : ''}</span></span><span class="v-lang ${langClass(v.lang)}">${esc(v.lang === 0 ? 'Jazyk neuveden' : v.langLabel)}</span><span class="v-main"><span class="v-title">${esc(v.title)}</span><span class="v-source">${best ? '<span class="v-best">nejlepší podle pravidel</span>' : ''}${v.sourceType ? `<span>${esc(v.sourceType)}</span>` : ''}${openLink(v)}</span>${copies}</span><span class="v-size">${esc(v.size || '—')}</span><span class="v-time">${esc(v.duration || '—')}</span><button class="button" data-action="choose-source" data-id="${esc(v.id)}" aria-label="Stáhnout ${esc(v.title)}">${icon('download')}<span>Stáhnout</span></button></li>`;
 }
-function backToFilms() { return search.fromPicker && search.films?.length ? `<button class="button text back-link" data-action="back-to-films">${icon('back')} Zpět na výběr filmu</button>` : ''; }
+function backToFilms() { return search.fromPicker && (search.films?.length || search.shows?.length) ? `<button class="button text back-link" data-action="back-to-films">${icon('back')} Zpět na výběr filmu</button>` : ''; }
+function bestBar(result) {
+  const id = result.movie.tmdbId; const watch = watchOf(id);
+  const best = result.best ? result.results.find(r => r.id === result.best) : null;
+  const watchButton = watch ? `<button class="button" data-action="unwatch" data-id="${id}">${icon('close')} Přestat hlídat</button>` : `<button class="button${best ? '' : ' primary'}" data-action="watch" data-id="${id}">${icon('eye')} Hlídat film</button>`;
+  const status = watch ? ` · ${esc(watchStatus(watch))}` : best ? '' : ' · Pohlídám ho a ozvu se, až se objeví.';
+  return `<section class="bestbar" aria-label="Nejlepší verze"><div class="bestbar-copy"><p class="bestbar-label">${best ? 'nejlepší podle tvých pravidel' : 'podle tvých pravidel zatím nic'}</p><p class="bestbar-pick">${best ? esc(result.bestLabel) : 'Žádná verze nesplňuje pravidla.'}</p><p class="bestbar-rules"><a class="text-link" href="#settings">Pravidla: ${esc(result.rules || '')}</a>${status}</p></div><div class="bestbar-actions">${best ? `<button class="button primary" data-action="best-download" data-id="${id}">${icon('download')} Stáhnout nejlepší</button>` : ''}${watchButton}</div></section>`;
+}
 function versionsContent() {
   const result = search.versions;
   if (!result) {
@@ -290,9 +359,65 @@ function versionsContent() {
   const visible = rows.filter(r => langTest(r) && qualityTest(r));
   const queries = result.queries.map(q => `„${esc(q)}“`).join(', ');
   const warnings = result.warnings?.length ? `<p class="notice">Část hledání se nepovedla: ${esc(result.warnings.join(' '))} Výsledky můžou být neúplné.</p>` : '';
-  if (!rows.length) return `${backToFilms()}${plate(result.movie, result)}${warnings}${empty('Žádná verze se nenašla.', `Na Přehraj.to jsme pod ${queries} nenašli nic, co by odpovídalo roku a délce filmu. Zkus hledat podle názvu nebo vlož přímý odkaz.`, `<button class="button" data-action="search-title" data-title="${esc(result.movie.title)}">Hledat podle názvu</button><button class="button" data-action="direct-link">${icon('link')} Vložit odkaz</button>`)}`;
-  return `${backToFilms()}${plate(result.movie, result)}${warnings}<div class="versions-head"><h2 class="display-s">všechny verze</h2><p>Hledáno ${queries}. Prohledáno ${plural(result.scanned, 'soubor', 'soubory', 'souborů')}, nesouvisející videa a trailery jsou vyřazené, kopie stejného souboru sloučené.</p></div><div class="filters">${chips('lang', langFilters, search.lang, rows)}${chips('quality', qualityFilters, search.filter, rows)}</div>${visible.length ? `<ol class="versions">${visible.map(versionRow).join('')}</ol>` : empty('Tahle kombinace tu není.', 'Zruš některý filtr a podívej se na ostatní verze.')}<p class="fine">Jazyk a kvalita jsou odhad z názvu souboru, „odhad“ u kvality vychází z velikosti. Skutečné rozlišení ověříme po stažení.</p>`;
+  if (!rows.length) return `${backToFilms()}${plate(result.movie, result)}${ownedNote(result.movie.tmdbId)}${warnings}${bestBar(result)}${empty('Žádná verze se nenašla.', `Na Přehraj.to jsme pod ${queries} nenašli nic, co by odpovídalo roku a délce filmu. Zkus hledat podle názvu nebo vlož přímý odkaz.`, `<button class="button" data-action="search-title" data-title="${esc(result.movie.title)}">Hledat podle názvu</button><button class="button" data-action="direct-link">${icon('link')} Vložit odkaz</button>`)}`;
+  return `${backToFilms()}${plate(result.movie, result)}${ownedNote(result.movie.tmdbId)}${warnings}${bestBar(result)}<div class="versions-head"><h2 class="display-s">všechny verze</h2><p>Hledáno ${queries}. Prohledáno ${plural(result.scanned, 'soubor', 'soubory', 'souborů')}, nesouvisející videa a trailery jsou vyřazené, kopie stejného souboru sloučené.</p></div><div class="filters">${chips('lang', langFilters, search.lang, rows)}${chips('quality', qualityFilters, search.filter, rows)}</div>${visible.length ? `<ol class="versions">${visible.map(versionRow).join('')}</ol>` : empty('Tahle kombinace tu není.', 'Zruš některý filtr a podívej se na ostatní verze.')}<p class="fine">Jazyk a kvalita jsou odhad z názvu souboru, „odhad“ u kvality vychází z velikosti. Skutečné rozlišení ověříme po stažení.</p>`;
 }
+
+// ---------- seriály ----------
+async function performShow(id, show = null, fromPicker = false) {
+  const run = ++searchRun;
+  search = { ...search, ...(fromPicker ? {} : { mode: 'tmdb', query: `tv ${id}`, films: null, shows: null }), kind: 'show', fromPicker, tmdbId: null, versions: null, results: [], showId: id, show: show ? { ...show, seasons: null } : null, season: null, seasonData: null, seasonBusy: false, busy: true, error: '', performed: true };
+  syncSearchForm(); updateSearchContent();
+  try {
+    const data = await api(`/tv/${id}`);
+    if (run !== searchRun) return;
+    search.show = data.show; search.busy = false;
+    const first = data.show.seasons?.[0]?.number;
+    if (first == null) { updateSearchContent(); return; }
+    await performSeason(first, run);
+  } catch (err) { if (run === searchRun) { search.error = err.message; search.busy = false; updateSearchContent(); } }
+}
+async function performSeason(number, run = ++searchRun) {
+  search.season = number; search.seasonData = null; search.seasonBusy = true; search.error = ''; updateSearchContent();
+  try {
+    const data = await api(`/tv/${search.showId}/season/${number}`);
+    if (run !== searchRun) return;
+    search.seasonData = data;
+  } catch (err) { if (run === searchRun) search.error = err.message; }
+  finally { if (run === searchRun) { search.seasonBusy = false; updateSearchContent(); } }
+}
+function showPlate(show) {
+  const seasons = show.seasons?.length;
+  const facts = [show.originalTitle && show.originalTitle !== show.title ? show.originalTitle : '', show.year ? `od ${show.year}` : '', seasons ? plural(seasons, 'série', 'série', 'sérií') : '', show.genreNames?.slice(0, 3).join(' / ')].filter(Boolean);
+  return `<section class="plate" aria-label="${esc(show.title)}"><div class="plate-copy"><p class="plate-no">${catalogNo(show.tmdbId)}<span>seriál</span></p><h2 class="plate-title" data-len="${titleLength(show.title)}">${esc(show.title)}</h2><p class="plate-facts">${facts.map(f => `<span>${esc(f)}</span>`).join('')}</p></div><div class="collage" aria-hidden="true"><span class="collage-sheet"></span><span class="collage-disc"></span>${show.poster ? `<img src="${esc(show.poster)}" alt="" width="342" height="513" referrerpolicy="no-referrer">` : ''}</div></section>`;
+}
+function episodeVersion(v) { return [v.lang === 0 ? 'jazyk neuveden' : v.langLabel, v.resEstimated ? `~${v.resLabel}` : v.resLabel, v.size].filter(Boolean).join(' · '); }
+function episodeRow(ep, data) {
+  const bestId = data.best.find(b => b.episode === ep.episode)?.best; const best = ep.versions.find(v => v.id === bestId) || null;
+  const top = best || ep.versions[0] || null; const owned = data.owned?.[ep.episode];
+  const future = ep.airDate && ep.airDate > new Date().toISOString().slice(0, 10);
+  const meta = [ep.runtime ? `${ep.runtime} min` : '', future ? `vyjde ${new Date(ep.airDate).toLocaleDateString('cs-CZ')}` : ''].filter(Boolean);
+  const more = ep.versions.length ? `<details class="copies"><summary>${plural(ep.versions.length, 'nalezená verze', 'nalezené verze', 'nalezených verzí')}</summary><ul>${ep.versions.map(v => `<li><span>${esc(episodeVersion(v))} · ${esc(v.title)}</span><span class="copy-actions">${openLink(v, 'Přehraj.to')}<button class="button small text" data-action="episode-download" data-episode="${ep.episode}" data-id="${esc(v.id)}">Stáhnout tuto</button></span></li>`).join('')}</ul></details>` : '';
+  return `<li class="episode${owned ? ' is-owned' : ''}"><span class="ep-code">S${pad2(ep.season)}E${pad2(ep.episode)}</span><span class="ep-main"><span class="ep-title">${esc(ep.name)}</span>${meta.length ? `<span class="ep-meta">${meta.map(m => `<span>${esc(m)}</span>`).join('')}</span>` : ''}${owned ? `<span class="pick-owned">Už máš: ${esc(owned.join(', '))}</span>` : ''}${more}</span><span class="ep-version">${top ? `${qmark(top.res, top.resLabel)}<span class="ep-pick"><span class="v-lang ${langClass(top.lang)}">${esc(top.lang === 0 ? 'Jazyk neuveden' : top.langLabel)}</span><span>${esc([top.resEstimated ? `~${top.resLabel}` : top.resLabel, top.size].filter(Boolean).join(' · '))}${best ? '' : ' · mimo pravidla'}</span></span>` : `<span class="faint">${future ? 'Ještě nevyšel' : 'Na Přehraj.to není'}</span>`}</span><span class="ep-actions">${top ? `<button class="button small" data-action="episode-download" data-episode="${ep.episode}" data-id="${esc(top.id)}" aria-label="Stáhnout díl ${ep.episode}">${icon('download')}<span>Stáhnout</span></button>` : ''}</span></li>`;
+}
+function seasonContent() {
+  const data = search.seasonData;
+  if (search.seasonBusy || !data) return `<div class="versions-head"><h2 class="display-s">hledám díly…</h2><p>Prohledávám Přehraj.to pod českým, anglickým i původním názvem. U celé série to trvá déle.</p></div><ol class="versions skeleton">${'<li class="version"><span class="sk-line short"></span><span class="sk-line"></span><span class="sk-line short"></span></li>'.repeat(6)}</ol>`;
+  const withBest = data.best.filter(b => b.best).length;
+  const toQueue = data.best.filter(b => b.best && !data.owned?.[b.episode]).length;
+  const ownedCount = Object.keys(data.owned || {}).length;
+  const warnings = data.warnings?.length ? `<p class="notice">Část hledání se nepovedla: ${esc(data.warnings.join(' '))} Výsledky můžou být neúplné.</p>` : '';
+  const folder = data.showsAvailable ? '' : `<p class="notice negative">Složka pro seriály zatím není připojená, díly není kam uložit. V Dockeru připoj složku se seriály k /shows a ověř ji v <a class="text-link" href="#settings">Nastavení</a>.</p>`;
+  return `${folder}<section class="bestbar" aria-label="Celá série"><div class="bestbar-copy"><p class="bestbar-label">${data.season.number}. série · ${plural(data.episodes.length, 'díl', 'díly', 'dílů')}</p><p class="bestbar-pick">${withBest} z ${data.episodes.length} dílů podle tvých pravidel</p><p class="bestbar-rules"><a class="text-link" href="#settings">Pravidla: ${esc(data.rules)}</a>${ownedCount ? ` · ${plural(ownedCount, 'díl', 'díly', 'dílů')} už máš` : ''}</p></div><div class="bestbar-actions"><button class="button primary" data-action="queue-season" ${toQueue ? '' : 'disabled'}>${icon('download')} ${toQueue ? `Stáhnout ${plural(toQueue, 'díl', 'díly', 'dílů')}` : 'Není co stáhnout'}</button></div></section>${warnings}<ol class="episodes">${data.episodes.map(ep => episodeRow(ep, data)).join('')}</ol><p class="fine">Hledáno ${data.queries.map(q => `„${esc(q)}“`).join(', ')}. Díly se uloží do složky seriálu po sériích, jak je čte Jellyfin. Jazyk a kvalita jsou odhad z názvu, ověříme je po stažení.</p>`;
+}
+function showContent() {
+  const show = search.show;
+  if (!show) return `${backToFilms()}<div class="versions-head"><h2 class="display-s">načítám seriál…</h2></div>`;
+  const seasons = show.seasons || [];
+  const chips = seasons.length ? `<div class="chips season-chips" role="group" aria-label="Série">${seasons.map(x => `<button class="chip" aria-pressed="${x.number === search.season}" data-action="pick-season" data-season="${x.number}" ${search.seasonBusy ? 'disabled' : ''}>${x.number}. série<span class="count">${x.episodes}</span></button>`).join('')}</div>` : '';
+  return `${backToFilms()}${showPlate(show)}${seasons.length ? `<div class="versions-head"><h2 class="display-s">díly</h2>${chips}</div>${seasonContent()}` : empty('Seriál zatím nemá žádnou sérii.', 'TMDB u něj neuvádí žádné díly.')}`;
+}
+function episodeById(number, id) { const ep = search.seasonData?.episodes.find(e => e.episode === number); return ep ? { ep, version: ep.versions.find(v => v.id === id) } : null; }
 
 // ---------- navigace a fronta ----------
 function navigation() {
@@ -337,7 +462,8 @@ function fileTree(movie, quality = '1080p WEB-DL', extension = 'mkv') {
   return `<div class="file-tree"><span class="tree-folder">${icon('folder')}${esc(base)}</span><span class="tree-child">${esc(base)} - ${esc(quality)}.${esc(extension)}</span></div>`;
 }
 function homeContent() {
-  if (search.error) return `${search.tmdbId ? backToFilms() : ''}<div class="error-block" role="alert"><h2 class="display-s">hledání se nepovedlo</h2><p>${esc(search.error)}</p><button class="button" data-action="search-again">${icon('refresh')} Zkusit znovu</button></div>`;
+  if (search.error) return `${search.tmdbId || search.showId ? backToFilms() : ''}<div class="error-block" role="alert"><h2 class="display-s">hledání se nepovedlo</h2><p>${esc(search.error)}</p><button class="button" data-action="search-again">${icon('refresh')} Zkusit znovu</button></div>`;
+  if (search.kind === 'show' && search.showId && search.performed) return showContent();
   if (search.tmdbId && search.performed) return versionsContent();
   if (search.performed && search.kind === 'films') return filmsContent();
   if (search.busy && !search.results.length) return `<ol class="results skeleton">${'<li class="result"><span class="sk-thumb"></span><span class="sk-line"></span></li>'.repeat(5)}</ol>`;
@@ -352,7 +478,7 @@ function resultsContent() {
 }
 function searchForm() {
   const tmdb = search.mode === 'tmdb';
-  return `<form id="search-form" class="search" role="search"><fieldset class="segmented"><legend class="sr-only">Hledat podle</legend><label><input type="radio" name="mode" value="text" ${tmdb ? '' : 'checked'}><span>Název</span></label><label><input type="radio" name="mode" value="tmdb" ${tmdb ? 'checked' : ''}><span>TMDB ID</span></label></fieldset><span class="search-field">${icon('search')}<input name="query" type="search" id="movie-query" placeholder="${tmdb ? 'TMDB ID, např. 27205, nebo odkaz z themoviedb.org' : 'Název filmu nebo odkaz z Přehraj.to'}" aria-label="${tmdb ? 'TMDB ID nebo odkaz z themoviedb.org' : 'Název filmu nebo odkaz'}" value="${esc(search.tmdbId && tmdb ? search.tmdbId : search.query)}" maxlength="500" required autocomplete="off" ${tmdb ? 'inputmode="numeric"' : ''}></span><button class="button primary" type="submit">${tmdb ? 'Najít verze' : 'Hledat'}</button></form><p class="search-hint">${tmdb ? 'Hledá český, anglický i původní název, vyřadí trailery a jiné filmy a sloučí kopie stejného souboru.' : state.services.tmdb ? `Napiš název, vyber ten pravý film a najdu všechny jeho verze. Zkus třeba ${['Pelíšky', 'Počátek', 'Duna'].map(q => `<button class="suggestion" data-action="suggest" data-query="${q}">${q}</button>`).join(' ')} nebo <button class="suggestion" data-action="direct-link">vlož odkaz</button>` : `Zkus třeba <button class="suggestion" data-action="suggest" data-query="Big Buck Bunny">Big Buck Bunny</button> <button class="suggestion" data-action="suggest" data-query="Sintel">Sintel</button> <button class="suggestion" data-action="suggest" data-query="Tears of Steel">Tears of Steel</button> nebo <button class="suggestion" data-action="direct-link">vlož odkaz</button>`}</p>`;
+  return `<form id="search-form" class="search" role="search"><fieldset class="segmented"><legend class="sr-only">Hledat podle</legend><label><input type="radio" name="mode" value="text" ${tmdb ? '' : 'checked'}><span>Název</span></label><label><input type="radio" name="mode" value="tmdb" ${tmdb ? 'checked' : ''}><span>TMDB ID</span></label></fieldset><span class="search-field">${icon('search')}<input name="query" type="search" id="movie-query" placeholder="${tmdb ? 'TMDB ID filmu, např. 27205, nebo odkaz z themoviedb.org' : 'Název filmu nebo seriálu, případně odkaz z Přehraj.to'}" aria-label="${tmdb ? 'TMDB ID nebo odkaz z themoviedb.org' : 'Název filmu nebo seriálu, nebo odkaz'}" value="${esc(search.tmdbId && tmdb ? search.tmdbId : search.query)}" maxlength="500" required autocomplete="off" ${tmdb ? 'inputmode="numeric"' : ''}></span><button class="button primary" type="submit">${tmdb ? 'Najít verze' : 'Hledat'}</button></form><p class="search-hint">${tmdb ? 'Hledá český, anglický i původní název, vyřadí trailery a jiné filmy a sloučí kopie stejného souboru. Seriál najdeš odkazem themoviedb.org/tv/… nebo „tv 1396“.' : state.services.tmdb ? `Napiš název filmu nebo seriálu, vyber ten pravý a najdu všechny verze. Zkus třeba ${['Pelíšky', 'Počátek', 'Duna'].map(q => `<button class="suggestion" data-action="suggest" data-query="${q}">${q}</button>`).join(' ')} nebo <button class="suggestion" data-action="direct-link">vlož odkaz</button>` : `Zkus třeba <button class="suggestion" data-action="suggest" data-query="Big Buck Bunny">Big Buck Bunny</button> <button class="suggestion" data-action="suggest" data-query="Sintel">Sintel</button> <button class="suggestion" data-action="suggest" data-query="Tears of Steel">Tears of Steel</button> nebo <button class="suggestion" data-action="direct-link">vlož odkaz</button>`}</p>`;
 }
 function syncSearchForm() {
   const form = $('#search-form'); if (!form) return;
@@ -373,10 +499,25 @@ function recentLibrary() {
 }
 
 // ---------- stahování, knihovna, nastavení ----------
+function checkBlock(j) {
+  const c = j.check; if (!c) return '';
+  const audio = c.czAudio ? 'český zvuk' : c.audio?.length ? `zvuk: ${[...new Set(c.audio.map(a => langName(a.language)))].join(', ')}` : '';
+  const facts = [audio, c.czSubtitles ? 'české titulky v souboru' : '', c.minutes ? `${c.minutes} min` : '', j.media?.resolution || ''].filter(Boolean);
+  return `<div class="job-check ${c.ok ? 'ok' : 'warn'}"><p><strong>${c.ok ? 'Kontrola v pořádku' : 'Kontrola našla problém'}</strong>${facts.length ? ` · ${esc(facts.join(' · '))}` : ''}</p>${c.warnings.map(w => `<p class="check-warn">${esc(w)}</p>`).join('')}${c.notes.map(n => `<p>${esc(n)}</p>`).join('')}</div>`;
+}
+function subtitleLine(j) {
+  const t = j.subtitles; if (!t) return '';
+  if (t.file) return `<p class="job-sub">${icon('check')}<span>${t.lang === 'cs' ? 'České' : 'Slovenské'} titulky${t.hashMatch ? ' přesně k tomuto souboru' : ''}: ${esc(t.file)}</span></p>`;
+  return `<p class="job-sub"><span>${esc(t.missing ? 'Titulky v požadovaném jazyce se nenašly.' : `Titulky: ${t.error}`)}</span></p>`;
+}
+function doneActions(j) {
+  const subs = state.services.subtitles && !j.check?.czAudio && !j.subtitles?.file ? `<button class="button" data-action="job-subtitles" data-id="${j.id}">${j.subtitles ? 'Zkusit titulky znovu' : 'Dohledat titulky'}</button>` : '';
+  return `${subs}${!j.refreshed ? '<button class="button" data-action="refresh-jellyfin">Obnovit Jellyfin</button>' : ''}`;
+}
 function jobsContent() {
   const filters = { active: ['Probíhá', activeJobs()], done: ['Dokončeno', state.jobs.filter(j => j.status === 'done')], failed: ['K vyřešení', state.jobs.filter(j => ['failed', 'cancelled'].includes(j.status))], all: ['Vše', state.jobs] };
   const jobs = filters[jobFilter][1];
-  return `<div class="tabs" role="tablist" aria-label="Stav stahování">${Object.entries(filters).map(([key, [label, items]]) => `<button class="tab" role="tab" aria-selected="${key === jobFilter}" data-action="job-filter" data-filter="${key}">${label}<span class="count">${items.length}</span></button>`).join('')}</div>${jobs.length ? `<ol class="jobs">${jobs.map(j => { const pct = percent(j); const level = qualityLevel(j.quality); return `<li class="job ${j.status}"><div class="job-main"><p class="job-title">${esc(j.movie.title)} <span class="faint">(${esc(j.movie.year)})</span></p><p class="job-sub">${catalogNo(j.movie.tmdbId)}<span>${esc(j.source.title)}</span></p><p class="job-message ${j.status === 'failed' ? 'negative' : ''}">${esc(j.message)}</p>${j.status === 'done' && j.output ? `<p class="job-sub">${icon('folder')}<span>${esc(j.output.split(/[\\/]/).pop())}</span></p>` : ''}</div><div class="job-state"><span class="job-status">${j.status === 'done' ? icon('check') : ''}${esc(stateNames[j.status])}</span>${activeStates.includes(j.status) && (j.status !== 'queued' || j.bytes) ? `<span class="job-pct">${pct === null ? '' : `${pct}&nbsp;%`}</span>${progressBar(j, `Průběh ${j.movie.title}`)}<span class="job-sub">${bytes(j.bytes)}${j.total ? ' z ' + bytes(j.total) : ''}</span>${transferDetails(j)}` : ''}${j.quality ? `<span class="job-quality">${level ? qmark(level, j.quality) : ''}${esc(j.quality)}</span>` : ''}</div><div class="job-actions">${['queued', 'resolving', 'downloading'].includes(j.status) ? `<button class="button" data-action="cancel-job" data-id="${j.id}">Zrušit</button>` : ['failed', 'cancelled'].includes(j.status) ? `<button class="button" data-action="retry-job" data-id="${j.id}">Opakovat</button><button class="icon-button" data-action="restart-job" data-id="${j.id}" title="Stáhnout znovu od začátku" aria-label="Stáhnout od začátku">${icon('refresh')}</button>` : j.status === 'done' && !j.refreshed ? `<button class="button" data-action="refresh-jellyfin">Obnovit Jellyfin</button>` : ''}</div></li>`; }).join('')}</ol>` : empty(jobFilter === 'active' ? 'Fronta je prázdná.' : 'Zatím žádná stahování.', jobFilter === 'active' ? 'Najdi film, vyber verzi a přidej ji do fronty. Server se postará o zbytek.' : 'Tady se objeví úlohy odpovídající vybranému stavu.', '<a class="button" href="#search">Hledat filmy</a>')}`;
+  return `<div class="tabs" role="tablist" aria-label="Stav stahování">${Object.entries(filters).map(([key, [label, items]]) => `<button class="tab" role="tab" aria-selected="${key === jobFilter}" data-action="job-filter" data-filter="${key}">${label}<span class="count">${items.length}</span></button>`).join('')}</div>${jobs.length ? `<ol class="jobs">${jobs.map(j => { const pct = percent(j); const level = qualityLevel(j.quality); return `<li class="job ${j.status}"><div class="job-main"><p class="job-title">${esc(j.movie.title)} <span class="faint">(${esc(j.movie.year)})</span></p><p class="job-sub">${catalogNo(j.movie.tmdbId)}<span>${esc(j.source.title)}</span></p><p class="job-message ${j.status === 'failed' ? 'negative' : ''}">${esc(j.message)}</p>${j.status === 'done' && j.output ? `<p class="job-sub">${icon('folder')}<span>${esc(j.output.split(/[\\/]/).pop())}</span></p>` : ''}${j.status === 'done' ? subtitleLine(j) + checkBlock(j) : ''}</div><div class="job-state"><span class="job-status">${j.status === 'done' ? icon('check') : ''}${esc(stateNames[j.status])}</span>${activeStates.includes(j.status) && (j.status !== 'queued' || j.bytes) ? `<span class="job-pct">${pct === null ? '' : `${pct}&nbsp;%`}</span>${progressBar(j, `Průběh ${j.movie.title}`)}<span class="job-sub">${bytes(j.bytes)}${j.total ? ' z ' + bytes(j.total) : ''}</span>${transferDetails(j)}` : ''}${j.quality ? `<span class="job-quality">${level ? qmark(level, j.quality) : ''}${esc(j.quality)}</span>` : ''}</div><div class="job-actions">${['queued', 'resolving', 'downloading'].includes(j.status) ? `<button class="button" data-action="cancel-job" data-id="${j.id}">Zrušit</button>` : ['failed', 'cancelled'].includes(j.status) ? `<button class="button" data-action="retry-job" data-id="${j.id}">Opakovat</button><button class="icon-button" data-action="restart-job" data-id="${j.id}" title="Stáhnout znovu od začátku" aria-label="Stáhnout od začátku">${icon('refresh')}</button>` : j.status === 'done' ? doneActions(j) : ''}</div></li>`; }).join('')}</ol>` : empty(jobFilter === 'active' ? 'Fronta je prázdná.' : 'Zatím žádná stahování.', jobFilter === 'active' ? 'Najdi film, vyber verzi a přidej ji do fronty. Server se postará o zbytek.' : 'Tady se objeví úlohy odpovídající vybranému stavu.', '<a class="button" href="#search">Hledat filmy</a>')}`;
 }
 function downloadsPage() {
   return `${heading('stahování', 'Od prvního bajtu po hotový film v Jellyfinu.', `<button class="button" data-action="toggle-queue">${icon(state.paused ? 'play' : 'pause')}${state.paused ? 'Spustit frontu' : 'Pozastavit frontu'}</button>`)}<div id="jobs-content">${jobsContent()}</div><p class="fine">Pozastavení fronty nechá aktuální film dokončit. Čekající úlohy se spustí až po obnovení fronty.</p>`;
@@ -391,16 +532,39 @@ function libraryContent(query = '') {
   if (!libraryMovies.length) return empty('Tady bude vaše filmotéka.', 'Složka movies je zatím prázdná. Najdi první film a Filmovna ho sem uloží.', '<a class="button" href="#search">Najít první film</a>');
   return movies.length ? `<ul class="rows catalog-rows">${movieRows(movies)}</ul>` : empty('Takový film v knihovně není.', 'Zkus jiný název nebo film najdi na Přehraj.to.');
 }
+function showsList() {
+  if (!libraryLoaded) return '<p class="fine">Čtu složku se seriály…</p>';
+  if (!showsAvailable) return '<p class="fine">Složka pro seriály zatím není připojená. V Dockeru ji připoj k /shows.</p>';
+  return libraryShows.length ? `<ul class="rows catalog-rows">${movieRows(libraryShows)}</ul>` : '<p class="fine">Zatím tu není žádný seriál. Vyhledej ho podle názvu a vyber sérii.</p>';
+}
 function libraryPage() {
-  return `${heading('knihovna', 'Filmy ve složce usb-hdd / media / movies.', `<button class="button" data-action="refresh-jellyfin">${icon('refresh')} Obnovit Jellyfin</button>`)}<div class="toolbar"><label class="field-inline"><span class="sr-only">Hledat v knihovně</span><input type="search" id="library-query" placeholder="Hledat v knihovně…"></label><span class="summary-line" id="library-count">${plural(libraryMovies.length, 'filmová složka', 'filmové složky', 'filmových složek')}</span><button class="button text" data-action="reload-library">${icon('refresh')} Načíst složku</button></div><div id="library-content">${libraryContent()}</div>`;
+  return `${heading('knihovna', 'Filmy ve složce usb-hdd / media / movies, seriály vedle nich.', `<button class="button" data-action="refresh-jellyfin">${icon('refresh')} Obnovit Jellyfin</button>`)}<div class="toolbar"><label class="field-inline"><span class="sr-only">Hledat v knihovně</span><input type="search" id="library-query" placeholder="Hledat v knihovně…"></label><span class="summary-line" id="library-count">${plural(libraryMovies.length, 'filmová složka', 'filmové složky', 'filmových složek')}</span><button class="button text" data-action="reload-library">${icon('refresh')} Načíst složku</button></div><div id="library-content">${libraryContent()}</div><section class="home-block"><h2 class="display-m">seriály</h2><div id="library-shows">${showsList()}</div></section>`;
+}
+function option(value, label, current) { return `<option value="${esc(value)}" ${String(value) === String(current) ? 'selected' : ''}>${esc(label)}</option>`; }
+function bestSettings() {
+  const b = state.config.best || {};
+  return `<section class="settings-row"><div class="settings-copy"><h2 class="display-s">nejlepší verze</h2><p>Podle těchto pravidel vybírá tlačítko Stáhnout nejlepší, celé série seriálů i hlídání. Ze splňujících verzí vyhraje lepší jazyk, pak vyšší kvalita, pak větší soubor.</p><p class="rules-now">Teď: ${esc(state.config.bestText || '')}</p></div><form id="best-form" class="settings-form"><div class="field-grid"><label class="field"><span>Jazyk</span><select name="lang">${option('dub', 'CZ dabing', b.lang)}${option('sub', 'CZ dabing nebo titulky', b.lang)}${option('any', 'Jakýkoliv jazyk', b.lang)}</select></label><label class="field"><span>Nejnižší kvalita</span><select name="minRes">${option(4, '2160p', b.minRes)}${option(3, '1080p', b.minRes)}${option(2, '720p', b.minRes)}${option(1, 'Cokoliv kromě kina', b.minRes)}</select></label></div><div class="field-grid"><label class="field"><span>Největší velikost (GB)</span><input name="maxGb" type="number" min="0.5" max="500" step="0.5" inputmode="decimal" placeholder="Bez omezení" value="${esc(b.maxGb ?? '')}"><span class="hint">Prázdné pole znamená bez omezení.</span></label><label class="field"><span>Hlídané filmy kontrolovat</span><select name="watchHours">${option(6, 'Každých 6 hodin', state.config.watchHours)}${option(12, 'Každých 12 hodin', state.config.watchHours)}${option(24, 'Jednou denně', state.config.watchHours)}</select><span class="hint">Hlídané filmy najdeš v Uložených → Hlídám.</span></label></div><div class="form-actions"><button class="button primary" type="submit">Uložit pravidla</button></div><p class="form-result" aria-live="polite"></p></form></section>`;
+}
+function notifyStatus() { const st = state.services.notify || {}; return st.configured ? connection(true, st.error ? `Poslední pokus selhal: ${esc(st.error)}` : st.lastSent ? `Naposledy odesláno ${esc(ago(st.lastSent))}` : 'Upozornění jsou zapnutá') : connection(false); }
+function notifySettingsRow() {
+  const n = state.config.notify || { kind: '', events: {} }; const status = notifyStatus();
+  const ev = (key, label) => `<label class="toggle"><input type="checkbox" name="ev-${key}" ${n.events?.[key] !== false ? 'checked' : ''}><span>${label}</span></label>`;
+  return `<section class="settings-row"><div class="settings-copy"><h2 class="display-s">upozornění</h2><p>Zpráva na mobil, když se film stáhne, když stahování selže nebo když se objeví hlídaný film. Nejjednodušší je aplikace ntfy: nainstaluj ji, přihlas se k odběru vlastního tématu a jeho adresu vlož sem.</p><div id="notify-connection">${status}</div></div><form id="notify-form" class="settings-form"><label class="field"><span>Kam posílat</span><select name="kind" data-change="notify-kind">${option('', 'Neposílat', n.kind)}${option('ntfy', 'ntfy', n.kind)}${option('telegram', 'Telegram', n.kind)}</select></label><div class="notify-ntfy" ${n.kind === 'ntfy' ? '' : 'hidden'}><label class="field"><span>Adresa tématu</span><input name="ntfyUrl" type="url" placeholder="https://ntfy.sh/moje-filmovna-x7k2" value="${esc(n.ntfyUrl || '')}"><span class="hint">Zvol těžko uhodnutelný název tématu, kdo ho zná, vidí zprávy.</span></label><label class="field"><span>Přístupový token (nepovinný)</span><input name="ntfyToken" type="password" autocomplete="off" placeholder="${state.services.ntfyToken ? 'Token je uložený. Vyplň pro změnu.' : 'Jen pro chráněné téma'}"></label></div><div class="notify-telegram" ${n.kind === 'telegram' ? '' : 'hidden'}><label class="field"><span>Token bota</span><input name="telegramToken" type="password" autocomplete="off" placeholder="${state.services.telegramToken ? 'Token je uložený. Vyplň pro změnu.' : 'Od @BotFather'}"></label><label class="field"><span>Chat ID</span><input name="telegramChat" inputmode="numeric" placeholder="123456789" value="${esc(n.telegramChat || '')}"><span class="hint">Napiš botovi a ID zjistíš třeba přes @userinfobot.</span></label></div><fieldset class="toggles"><legend>Kdy psát</legend>${ev('done', 'Film je stažený')}${ev('failed', 'Stahování selhalo')}${ev('found', 'Hlídaný film se objevil')}</fieldset><div class="form-actions"><button class="button primary" type="submit">Uložit</button><button class="button" type="button" data-action="test-notify">${icon('bell')} Poslat zkušební</button></div><p class="form-result" aria-live="polite"></p></form></section>`;
+}
+function subtitleSettingsRow() {
+  const t = state.config.subtitles || {};
+  return `<section class="settings-row"><div class="settings-copy"><h2 class="display-s">titulky</h2><p>K filmům a dílům bez českého zvuku dohledám titulky na OpenSubtitles.com a uložím je vedle videa jako Název.cs.srt, Jellyfin je najde sám. API klíč získáš zdarma po registraci v sekci API Consumers.</p><p><a class="text-link" href="https://www.opensubtitles.com/consumers" target="_blank" rel="noopener noreferrer">Získat API klíč ${icon('arrow')}</a></p><div id="subtitles-connection">${connection(state.services.subtitles)}</div></div><form id="subtitles-form" class="settings-form"><label class="field"><span>API klíč OpenSubtitles</span><input name="osApiKey" type="password" autocomplete="off" placeholder="${state.services.subtitles ? 'Klíč je uložený. Vyplň pro změnu.' : 'Vlož API klíč'}"></label><div class="field-grid"><label class="field"><span>Uživatelské jméno</span><input name="username" autocomplete="off" value="${esc(t.username || '')}" placeholder="Nepovinné"></label><label class="field"><span>Heslo</span><input name="osPassword" type="password" autocomplete="off" placeholder="${state.services.subtitlesLogin ? 'Heslo je uložené.' : 'Nepovinné'}"></label></div><p class="hint">Jméno a heslo vyplň, když OpenSubtitles stahování bez přihlášení odmítne. Ukládáme je šifrovaně.</p><label class="field"><span>Jazyk titulků</span><select name="langs">${option('cs', 'Jen české', t.langs)}${option('cs,sk', 'České, jinak slovenské', t.langs)}</select></label><label class="toggle"><input type="checkbox" name="auto" ${t.auto ? 'checked' : ''}><span>Hledat automaticky po stažení, když soubor nemá český zvuk</span></label><div class="form-actions"><button class="button primary" type="submit">Uložit</button><button class="button" type="button" data-action="test-subtitles">Ověřit připojení</button>${state.services.subtitles ? '<button class="button text" type="button" data-action="remove-subtitles">Odpojit</button>' : ''}</div><p class="form-result" aria-live="polite"></p></form></section>`;
 }
 function connection(connected, yes = 'Údaje jsou uložené') { return `<p class="connection ${connected ? 'on' : ''}"><span class="state-mark" aria-hidden="true"></span>${connected ? yes : 'Zatím nepřipojeno'}</p>`; }
 function settingsPage() {
   return `${heading('nastavení', 'Jednou propojíš. Potom už jen vybíráš filmy.')}
 <section class="settings-row"><div class="settings-copy"><h2 class="display-s">přehraj.to</h2><p>Premium účet pro stahování původních souborů. Heslo k Přehraj.to neukládáme.</p><div id="prehraj-connection">${connection(state.services.prehraj, esc(state.services.prehrajEmail || 'Relace je uložená'))}</div></div><div class="settings-form"><form id="prehraj-form"><label class="field"><span>E-mail</span><input name="email" type="email" autocomplete="username" placeholder="tvuj@email.cz" value="${esc(state.services.prehrajEmail?.includes('@') ? state.services.prehrajEmail : '')}" required maxlength="255"></label><label class="field"><span>Heslo k Přehraj.to</span><input name="password" type="password" autocomplete="current-password" placeholder="Tvoje heslo" required></label><div class="form-actions"><button class="button primary" type="submit">${state.services.prehraj ? 'Přihlásit znovu' : 'Připojit účet'}</button>${state.services.prehraj ? '<button type="button" class="button text" data-action="disconnect-prehraj">Odpojit účet</button>' : ''}</div><p class="form-result" aria-live="polite"></p></form><details class="more"><summary>Připojit pomocí refresh tokenu</summary><p class="fine">Když přihlášení vyžaduje další ověření, přihlas se na prehraj.to v prohlížeči. V nástrojích pro vývojáře otevři Application → Cookies → prehraj.to a zkopíruj hodnotu refresh_token.</p><form id="token-form"><label class="field"><span>refresh_token</span><input name="token" type="password" autocomplete="off" placeholder="Hodnota cookie z přihlášeného účtu" required></label><button type="submit" class="button">Uložit token</button><p class="form-result" aria-live="polite"></p></form></details></div></section>
 <section class="settings-row"><div class="settings-copy"><h2 class="display-s">metadata filmů</h2><p>TMDB doplní název, rok a jednoznačné ID a umožní najít všechny verze filmu.</p><p><a class="text-link" href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">Získat TMDB API token ${icon('arrow')}</a></p><div id="tmdb-connection">${connection(state.services.tmdb)}</div></div><form id="tmdb-form" class="settings-form"><label class="field"><span>TMDB API Read Access Token</span><input name="token" type="password" autocomplete="off" placeholder="${state.services.tmdb ? 'Token je uložený. Vyplň pro změnu.' : 'Vlož API Read Access Token'}"><span class="hint">Použij dlouhý Read Access Token, ne krátký API Key. Bez tokenu lze údaje filmu vyplnit ručně.</span></label><div class="form-actions"><button class="button primary" type="submit">Uložit</button><button class="button" type="button" data-action="test-tmdb">Ověřit připojení</button>${state.services.tmdb ? '<button class="button text" type="button" data-action="remove-tmdb">Odpojit</button>' : ''}</div><p class="form-result" aria-live="polite"></p></form></section>
+${bestSettings()}
 <section class="settings-row"><div class="settings-copy"><h2 class="display-s">jellyfin</h2><p>Po dokončení stahování spustíme obnovu knihovny. Adresa musí být dostupná z kontejneru Filmovny. API klíč vytvoříš v Jellyfinu: Ovládací panel → API klíče.</p><div id="jellyfin-connection">${connection(state.services.jellyfin)}</div></div><form id="jellyfin-form" class="settings-form"><label class="field"><span>Adresa serveru</span><input name="url" type="url" placeholder="http://192.168.1.10:8096" value="${esc(state.config.jellyfinUrl || '')}" required><span class="hint">IP adresa NASu nebo název kontejneru ve společné síti.</span></label><label class="field"><span>API klíč Jellyfinu</span><input name="key" type="password" autocomplete="off" placeholder="${state.services.jellyfin ? 'Klíč je uložený. Vyplň pro změnu.' : 'Vlož API klíč'}"></label><div class="form-actions"><button class="button primary" type="submit">Uložit</button><button class="button" type="button" data-action="test-jellyfin">Ověřit připojení</button></div><p class="form-result" aria-live="polite"></p></form></section>
-<section class="settings-row"><div class="settings-copy"><h2 class="display-s">ukládání na nas</h2><p>Hotové filmy přesuneme do knihovny až po kontrole videa. Stejný film v další kvalitě dostane soubor ve stejné složce.</p>${connection(state.disk.available && state.disk.writable, 'Složka je dostupná pro zápis')}</div><div class="settings-form"><label class="field"><span>Složka dostupná aplikaci</span><input readonly value="${esc(state.config.moviesDir || '/movies')}"><span class="hint">V Dockeru připoj skutečnou cestu usb-hdd/media/movies k /movies. Cestu na NASu změníš v nastavení svazků kontejneru.</span></label>${fileTree(null)}<div class="form-actions"><button class="button" data-action="test-storage">Ověřit úložiště</button></div><p class="form-result" aria-live="polite"></p></div></section>
+<section class="settings-row"><div class="settings-copy"><h2 class="display-s">ukládání na nas</h2><p>Hotové filmy přesuneme do knihovny až po kontrole videa. Stejný film v další kvalitě dostane soubor ve stejné složce.</p>${connection(state.disk.available && state.disk.writable, 'Složka je dostupná pro zápis')}</div><div class="settings-form"><label class="field"><span>Složka dostupná aplikaci</span><input readonly value="${esc(state.config.moviesDir || '/movies')}"><span class="hint">V Dockeru připoj skutečnou cestu usb-hdd/media/movies k /movies. Cestu na NASu změníš v nastavení svazků kontejneru.</span></label>${fileTree(null)}<label class="field"><span>Složka pro seriály</span><input readonly value="${esc(state.config.showsDir || '/shows')}"><span class="hint">Díly se ukládají jako Seriál (rok) [tmdbid-…]/Season 01/Seriál (rok) S01E03 - 1080p.mkv. V Jellyfinu ji přidej jako knihovnu Seriály.</span></label><div class="form-actions"><button class="button" data-action="test-storage">Ověřit filmy</button><button class="button" data-action="test-shows">Ověřit seriály</button></div><p class="form-result" aria-live="polite"></p></div></section>
+${notifySettingsRow()}
+${subtitleSettingsRow()}
 <p class="fine security">${icon('shield')} Přihlašovací relace a API klíče jsou na serveru uložené šifrovaně. Zálohuj celou datovou složku včetně secret.key. Aplikaci používej v domácí síti nebo přes vlastní HTTPS přístup.</p>`;
 }
 function render() {
@@ -409,6 +573,10 @@ function render() {
   $('#main').innerHTML = ({ search: searchPage, discover: discoverPage, saved: savedPage, downloads: downloadsPage, library: libraryPage, settings: settingsPage })[route]();
   updateQueueBits();
   document.title = `${routes[route][0]} · Filmovna`;
+}
+function refreshViews() {
+  if (route === 'search') updateSearchContent();
+  if (route === 'saved' || route === 'discover') render();
 }
 async function syncSavedPreferences() {
   if (route !== 'saved' || !taste.loaded || taste.loading || taste.busy || Date.now() - lastPreferencesSync < 15000) return;
@@ -420,7 +588,7 @@ async function syncSavedPreferences() {
   if (route !== 'saved') return;
   const content = $('#saved-content');
   if (content) content.innerHTML = savedContent();
-  document.querySelectorAll('[data-action="saved-filter"]').forEach(button => { button.querySelector('.count').textContent = taste.preferences.filter(p => p.status === button.dataset.filter).length; });
+  document.querySelectorAll('[data-action="saved-filter"]').forEach(button => { button.querySelector('.count').textContent = savedCount(button.dataset.filter); });
 }
 async function syncState(renderPage = false) {
   if (!loggedIn || syncing) return;
@@ -431,18 +599,20 @@ async function syncState(renderPage = false) {
       navigation(); updateDisk(); updateQueueBits();
       if (route === 'search') { $('#setup-notice').innerHTML = setupNotice(); $('#recent-library').innerHTML = recentLibrary(); }
       if (route === 'downloads' && !document.querySelector('#jobs-content :focus')) $('#jobs-content').innerHTML = jobsContent();
+      if (route === 'saved' && savedFilter === 'watch' && !document.querySelector('#saved-content :focus') && $('#saved-content')) { $('#saved-content').innerHTML = savedContent(); document.querySelectorAll('[data-action="saved-filter"]').forEach(b => { b.querySelector('.count').textContent = savedCount(b.dataset.filter); }); }
     }
     await syncSavedPreferences();
   } catch (err) { if (renderPage) toast(err.message, true); }
   finally { syncing = false; }
 }
 async function loadLibrary() {
-  try { libraryMovies = (await api('/library')).movies; libraryLoaded = true; libraryError = ''; }
+  try { const data = await api('/library'); libraryMovies = data.movies; libraryShows = data.shows || []; showsAvailable = !!data.showsAvailable; libraryLoaded = true; libraryError = ''; }
   catch (err) { libraryError = err.message; libraryLoaded = true; }
-  if (route === 'library') { $('#library-content').innerHTML = libraryContent($('#library-query')?.value || ''); $('#library-count').textContent = plural(libraryMovies.length, 'filmová složka', 'filmové složky', 'filmových složek'); }
+  if (route === 'library') { $('#library-shows').innerHTML = showsList(); $('#library-content').innerHTML = libraryContent($('#library-query')?.value || ''); $('#library-count').textContent = plural(libraryMovies.length, 'filmová složka', 'filmové složky', 'filmových složek'); }
   if (route === 'search' && $('#recent-library')) $('#recent-library').innerHTML = recentLibrary();
 }
 async function performSearch(query, more = false, movie = null, files = false) {
+  const tv = tmdbTvId(query); if (tv) return performShow(tv);
   let id; try { id = tmdbId(query); } catch (err) { toast(err.message, true); return; }
   if (id) return performVersions(id, movie);
   if (search.mode === 'tmdb' && !/^https?:\/\//i.test(query)) { toast('Zadej číselné TMDB ID nebo odkaz z themoviedb.org.', true); return; }
@@ -451,7 +621,7 @@ async function performSearch(query, more = false, movie = null, files = false) {
   if (query.trim().length < 2) { toast('Napiš alespoň 2 znaky.', true); return; }
   if (!more && !files && state.services.tmdb) return performFilms(query);
   const run = ++searchRun;
-  search = { ...search, query: query.trim(), kind: 'files', busy: true, error: '', performed: true, ...(!more ? { results: [], page: 1, filter: 'all', lang: 'all', versions: null, tmdbId: null, fromPicker: false } : {}) };
+  search = { ...search, query: query.trim(), kind: 'files', busy: true, error: '', performed: true, ...(!more ? { results: [], page: 1, filter: 'all', lang: 'all', versions: null, tmdbId: null, showId: null, fromPicker: false } : {}) };
   updateSearchContent();
   try {
     const result = await api(`/search?q=${encodeURIComponent(search.query)}&page=${more ? search.page + 1 : 1}`);
@@ -502,7 +672,7 @@ function chosenMovie() { return $('#manual-details')?.open ? manualMovie() : sel
 function updatePreview() {
   const movie = chosenMovie(); const target = $('#download-preview'); if (!target) return;
   const quality = source.resLabel && !source.resEstimated && /\d+p/.test(source.resLabel) ? source.resLabel : source.quality?.match(/\d+p/)?.[0] || 'rozlišení';
-  target.innerHTML = movie?.title && movie?.year && movie?.tmdbId ? `${fileTree(movie, quality, 'ext')}<p class="fine">Kvalitu a příponu doplníme po kontrole souboru.</p>` : '<p class="fine">Vyber film pro náhled výsledné složky.</p>';
+  target.innerHTML = movie?.title && movie?.year && movie?.tmdbId ? `${ownedNote(movie.tmdbId, 'Tahle verze se uloží vedle.')}${fileTree(movie, quality, 'ext')}<p class="fine">Kvalitu a příponu doplníme po kontrole souboru.</p>` : '<p class="fine">Vyber film pro náhled výsledné složky.</p>';
 }
 async function addJob(button) {
   const movie = chosenMovie();
@@ -563,6 +733,22 @@ document.addEventListener('submit', async event => {
       if (data.token.trim()) await api('/config', { method: 'PATCH', body: { tmdbToken: data.token.trim() } });
       form.reset(); formMessage(form, 'Token je uložený. Připojení můžeš ověřit tlačítkem vedle.'); await syncState(); $('#tmdb-connection').innerHTML = connection(state.services.tmdb);
     }
+    if (form.id === 'best-form') {
+      await api('/config', { method: 'PATCH', body: { best: { lang: data.lang, minRes: Number(data.minRes), maxGb: data.maxGb ? Number(String(data.maxGb).replace(',', '.')) : null }, watchHours: Number(data.watchHours) } });
+      await syncState(); formMessage(form, `Uloženo. Teď: ${state.config.bestText}.`); const now = form.closest('.settings-row')?.querySelector('.rules-now'); if (now) now.textContent = `Teď: ${state.config.bestText}`;
+    }
+    if (form.id === 'notify-form') {
+      const events = { done: !!data['ev-done'], failed: !!data['ev-failed'], found: !!data['ev-found'] };
+      await api('/config', { method: 'PATCH', body: { notify: { kind: data.kind, ntfyUrl: data.ntfyUrl || '', telegramChat: data.telegramChat || '', events }, ...(data.ntfyToken?.trim() ? { ntfyToken: data.ntfyToken.trim() } : {}), ...(data.telegramToken?.trim() ? { telegramToken: data.telegramToken.trim() } : {}) } });
+      form.elements.ntfyToken.value = ''; form.elements.telegramToken.value = '';
+      await syncState(); formMessage(form, data.kind ? 'Uloženo. Zkušební zprávou ověříš, že dorazí.' : 'Upozornění jsou vypnutá.');
+      $('#notify-connection').innerHTML = notifyStatus();
+    }
+    if (form.id === 'subtitles-form') {
+      await api('/config', { method: 'PATCH', body: { subtitles: { auto: !!data.auto, langs: data.langs, username: data.username || '' }, ...(data.osApiKey?.trim() ? { osApiKey: data.osApiKey.trim() } : {}), ...(data.osPassword ? { osPassword: data.osPassword } : {}) } });
+      form.elements.osApiKey.value = ''; form.elements.osPassword.value = '';
+      await syncState(); formMessage(form, state.services.subtitles ? 'Uloženo. Připojení ověříš tlačítkem vedle.' : 'Uloženo. Bez API klíče titulky hledat nejde.'); $('#subtitles-connection').innerHTML = connection(state.services.subtitles);
+    }
     if (form.id === 'jellyfin-form') {
       await api('/config', { method: 'PATCH', body: { jellyfinUrl: data.url, ...(data.key.trim() ? { jellyfinKey: data.key.trim() } : {}) } }); form.elements.key.value = ''; formMessage(form, 'Nastavení je uložené. Připojení můžeš ověřit.'); await syncState(); $('#jellyfin-connection').innerHTML = connection(state.services.jellyfin);
     }
@@ -579,7 +765,33 @@ document.addEventListener('click', async event => {
     if (action === 'taste-undo') await undoTaste();
     if (action === 'taste-remove') await removeTaste(Number(button.dataset.id));
     if (action === 'saved-filter') { savedFilter = button.dataset.filter; renderTaste(); }
-    if (action === 'find-movie') await findMovie(Number(button.dataset.id));
+    if (action === 'find-movie' || action === 'find-watch') await findMovie(Number(button.dataset.id));
+    if (action === 'watch') { button.disabled = true; await api('/watches', { method: 'POST', body: { tmdbId: Number(button.dataset.id), auto: true } }); toast('Hlídám. Jakmile se objeví verze podle pravidel, stáhnu ji a dám vědět.'); await syncState(); refreshViews(); }
+    if (action === 'unwatch') { button.disabled = true; await api(`/watches/${button.dataset.id}`, { method: 'DELETE' }); toast('Film už nehlídám.'); await syncState(); refreshViews(); }
+    if (action === 'watch-check') { button.disabled = true; const { watch } = await api(`/watches/${button.dataset.id}/check`, { method: 'POST' }); toast(watch.message); await syncState(); refreshViews(); }
+    if (action === 'watch-download') { button.disabled = true; await api(`/watches/${button.dataset.id}/download`, { method: 'POST' }); toast('Nalezená verze je ve frontě.'); await syncState(); refreshViews(); }
+    if (action === 'best-download') { button.disabled = true; const result = await api('/best', { method: 'POST', body: { tmdbId: Number(button.dataset.id) } }); toast(`Stahuji nejlepší verzi: ${result.label}.`); await syncState(); updateSearchContent(); }
+    if (action === 'pick-show') {
+      const show = search.shows?.[Number(button.dataset.index)];
+      if (show) { const running = performShow(show.tmdbId, show, true); const content = $('#search-content'); if (content && content.getBoundingClientRect().top < 0) content.scrollIntoView({ block: 'start' }); await running; }
+    }
+    if (action === 'pick-season') await performSeason(Number(button.dataset.season));
+    if (action === 'episode-download') {
+      const found = episodeById(Number(button.dataset.episode), button.dataset.id); const show = search.seasonData?.show;
+      if (found?.version && show) {
+        button.disabled = true;
+        await api('/jobs', { method: 'POST', body: { source: { url: found.version.url, title: found.version.title }, show: { title: show.title, year: show.year, tmdbId: show.tmdbId }, episode: { season: found.ep.season, episode: found.ep.episode, name: found.ep.name, runtime: found.ep.runtime } } });
+        toast(`Díl S${pad2(found.ep.season)}E${pad2(found.ep.episode)} je ve frontě.`); await syncState();
+      }
+    }
+    if (action === 'queue-season') {
+      button.disabled = true; const data = search.seasonData;
+      const result = await api('/tv/queue', { method: 'POST', body: { tmdbId: search.showId, season: data.season.number } });
+      const skipped = result.skipped.filter(x => x.reason !== 'už máš' && x.reason !== 'nic podle pravidel');
+      toast(`${result.added ? `Do fronty jde ${plural(result.added, 'díl', 'díly', 'dílů')}.` : 'Žádný nový díl do fronty nepřibyl.'}${skipped.length ? ` ${plural(skipped.length, 'díl', 'díly', 'dílů')} přidat nešlo: ${skipped[0].reason}` : ''}`, !result.added && skipped.length > 0); await syncState();
+    }
+    if (action === 'job-subtitles') { button.disabled = true; const result = await api(`/jobs/${button.dataset.id}/subtitles`, { method: 'POST' }); toast(result.message, !result.subtitles?.file); await syncState(); if (route === 'downloads') $('#jobs-content').innerHTML = jobsContent(); }
+    if (action === 'remove-subtitles') { await api('/config', { method: 'PATCH', body: { osApiKey: '', osPassword: '' } }); await syncState(true); toast('OpenSubtitles je odpojené.'); }
     if (action === 'logout') { await api('/auth/logout', { method: 'POST' }); loggedIn = false; showAuth(true); }
     if (action === 'suggest') { search.mode = 'text'; search.tmdbId = null; syncSearchForm(); $('#movie-query').value = button.dataset.query; await performSearch(button.dataset.query); }
     if (action === 'set-mode') { search.mode = button.dataset.mode; syncSearchForm(); $('#movie-query')?.focus(); }
@@ -588,11 +800,11 @@ document.addEventListener('click', async event => {
       const movie = search.films?.[Number(button.dataset.index)];
       if (movie) { const running = performVersions(movie.tmdbId, movie, true); const content = $('#search-content'); if (content && content.getBoundingClientRect().top < 0) content.scrollIntoView({ block: 'start' }); await running; }
     }
-    if (action === 'back-to-films') { searchRun++; search = { ...search, tmdbId: null, versions: null, results: [], busy: false, error: '', fromPicker: false }; updateSearchContent(); }
+    if (action === 'back-to-films') { searchRun++; search = { ...search, kind: 'films', tmdbId: null, showId: null, show: null, seasonData: null, seasonBusy: false, versions: null, results: [], busy: false, error: '', fromPicker: false }; updateSearchContent(); }
     if (action === 'search-files') await performSearch(search.query, false, null, true);
     if (action === 'pick-by-title') await performFilms(search.query);
     if (action === 'direct-link') showDirectLink();
-    if (action === 'search-again') { if (search.tmdbId) await performVersions(search.tmdbId, discoverySelection, search.fromPicker); else await performSearch(search.query, false, null, search.kind === 'files'); }
+    if (action === 'search-again') { if (search.kind === 'show' && search.showId) { if (search.show?.seasons && search.season != null) await performSeason(search.season); else await performShow(search.showId, null, search.fromPicker); } else if (search.tmdbId) await performVersions(search.tmdbId, discoverySelection, search.fromPicker); else await performSearch(search.query, false, null, search.kind === 'files'); }
     if (action === 'search-more') await performSearch(search.query, true, null, true);
     if (action === 'version-filter') { search[button.dataset.kind === 'lang' ? 'lang' : 'filter'] = button.dataset.value; updateSearchContent(); }
     if (action === 'choose-source') { source = sourceById(button.dataset.id); if (source) await openDownload(); }
@@ -617,7 +829,14 @@ document.addEventListener('click', async event => {
   } catch (err) { toast(err.message, true); }
   finally { if (button.isConnected && button.tagName === 'BUTTON') button.disabled = false; }
 });
-document.addEventListener('change', event => {
+document.addEventListener('change', async event => {
+  if (event.target.dataset.change === 'watch-auto') {
+    const box = event.target; box.disabled = true;
+    try { await api(`/watches/${box.dataset.id}/auto`, { method: 'POST', body: { auto: box.checked } }); toast(box.checked ? 'Až se film objeví, rovnou ho stáhnu.' : 'Až se film objeví, jen dám vědět.'); await syncState(); }
+    catch (err) { box.checked = !box.checked; toast(err.message, true); }
+    finally { box.disabled = false; }
+  }
+  if (event.target.dataset.change === 'notify-kind') { const form = event.target.form; form.querySelector('.notify-ntfy').hidden = event.target.value !== 'ntfy'; form.querySelector('.notify-telegram').hidden = event.target.value !== 'telegram'; }
   if (event.target.id === 'quality-filter') { search.filter = event.target.value; updateSearchContent(); }
   if (event.target.name === 'mode' && event.target.closest('#search-form')) { const typed = $('#movie-query').value; search.mode = event.target.value; syncSearchForm(); const input = $('#movie-query'); input.value = /^\d+$/.test(typed.trim()) || search.mode === 'text' ? typed : ''; input.focus(); }
   if (event.target.name === 'metadata-choice') { selectedMovie = metadata[Number(event.target.value)]; $('#manual-details').open = false; updatePreview(); }

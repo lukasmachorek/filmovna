@@ -34,3 +34,17 @@ export function destination(root, movie, quality, extension) {
 export function guessTitle(name) {
   return String(name).replace(/\.(mkv|mp4|avi|mov|webm)$/i, '').replace(/[._]/g, ' ').split(/\b(?:19\d{2}|20\d{2}|2160p|1080p|720p|BluRay|WEB[ ._-]?DL|WEBRip)\b/i)[0].replace(/\s+/g, ' ').trim();
 }
+const pad = n => String(n).padStart(2, '0');
+export function episodeCode(season, episode) { return `S${pad(season)}E${pad(episode)}`; }
+// Seriály podle Jellyfinu: Seriál (rok) [tmdbid-X]/Season 01/Seriál (rok) S01E03 - 1080p.mkv
+export function episodeDestination(root, show, episode, quality, extension) {
+  if (!/^(2160p|1440p|1080p|720p|[1-9]\d{1,3}p)( (WEB-DL|WEBRip|BluRay|BDRip|BRRip|DVDRip|HDTV|REMUX))?$/.test(quality)) throw new Error('Neplatné označení kvality.');
+  if (!['mkv', 'mp4', 'avi', 'mov', 'webm', 'm4v', 'ts', 'mpg'].includes(extension)) throw new Error('Nepodporovaný formát videa.');
+  const season = Number(episode?.season), number = Number(episode?.episode);
+  if (!Number.isInteger(season) || season < 0 || season > 99 || !Number.isInteger(number) || number < 1 || number > 999) throw new Error('Neplatné číslo série nebo dílu.');
+  const base = movieBase(show);
+  const folder = resolve(root, base, `Season ${pad(season)}`);
+  if (!folder.startsWith(resolve(root) + sep)) throw new Error('Neplatná cílová cesta.');
+  const name = base.replace(/ \[tmdbid-\d+\]$/, '');
+  return { base, folder, file: join(folder, `${name} ${episodeCode(season, number)} - ${quality}.${extension}`) };
+}

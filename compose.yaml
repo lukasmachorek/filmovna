@@ -17,6 +17,7 @@ services:
             DATA_DIR: /data
             DOWNLOAD_CONNECTIONS: "4"
             MOVIES_DIR: /movies
+            SHOWS_DIR: /shows
             TZ: Europe/Prague
         hostname: filmovna
         image: filmovna:local
@@ -46,6 +47,10 @@ services:
             - type: bind
               source: /mnt/usb-hdd/media/movies
               target: /movies
+              bind: {}
+            - type: bind
+              source: /mnt/usb-hdd/media/shows
+              target: /shows
               bind: {}
         x-casaos:
             ports:

@@ -12,6 +12,7 @@ export class Store {
     this.db = new DatabaseSync(join(dir, 'filmovna.sqlite'));
     this.db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)');
     this.db.exec("CREATE TABLE IF NOT EXISTS preferences (tmdb_id INTEGER PRIMARY KEY, status TEXT NOT NULL CHECK(status IN ('saved','dismissed')), movie TEXT NOT NULL, updated_at TEXT NOT NULL)");
+    this.db.exec('CREATE TABLE IF NOT EXISTS watches (tmdb_id INTEGER PRIMARY KEY, payload TEXT NOT NULL)');
     this.db.exec('CREATE TABLE IF NOT EXISTS seerr_requests (source TEXT NOT NULL, request_id INTEGER NOT NULL, tmdb_id INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(source,request_id))');
     try { chmodSync(join(dir, 'filmovna.sqlite'), 0o600); } catch { /* Bind mounts may not support chmod. */ }
   }
@@ -50,6 +51,16 @@ export class Store {
     return job ? this.saveJob({ ...job, ...patch, updatedAt: new Date().toISOString() }) : null;
   }
   close() { this.db.close(); }
+  // Hlídané filmy: čekají, až se na Přehraj.to objeví verze podle pravidel.
+  watches() { return this.db.prepare('SELECT payload FROM watches ORDER BY rowid DESC').all().map(row => JSON.parse(row.payload)); }
+  watch(id) { const row = this.db.prepare('SELECT payload FROM watches WHERE tmdb_id=?').get(id); return row ? JSON.parse(row.payload) : null; }
+  saveWatch(watch) {
+    if (!Number.isSafeInteger(watch.tmdbId) || watch.tmdbId < 1) throw new Error('Neplatné hlídání.');
+    this.db.prepare('INSERT INTO watches VALUES (?,?) ON CONFLICT(tmdb_id) DO UPDATE SET payload=excluded.payload').run(watch.tmdbId, JSON.stringify(watch));
+    return watch;
+  }
+  updateWatch(id, patch) { const watch = this.watch(id); return watch ? this.saveWatch({ ...watch, ...patch, updatedAt: new Date().toISOString() }) : null; }
+  removeWatch(id) { this.db.prepare('DELETE FROM watches WHERE tmdb_id=?').run(id); }
   preferences() {
     return this.db.prepare('SELECT * FROM preferences ORDER BY updated_at DESC,tmdb_id DESC').all().map(row => ({movie:JSON.parse(row.movie),status:row.status,updatedAt:row.updated_at}));
   }

@@ -149,6 +149,20 @@ export class Tmdb {
     const altTitles = (cs.alternative_titles?.titles || []).filter(t => ['CZ', 'SK', 'US', 'GB'].includes(t.iso_3166_1)).map(t => t.title).filter(Boolean);
     return { ...this.format(cs), englishTitle: en.title || cs.original_title || '', altTitles, imdbId: cs.imdb_id || null };
   }
+  // ---------- seriály ----------
+  formatShow(show) {
+    return { tmdbId: show.id, kind: 'tv', title: show.name || show.original_name, originalTitle: show.original_name, year: Number(show.first_air_date?.slice(0, 4)) || null, overview: show.overview || '', poster: show.poster_path ? `https://image.tmdb.org/t/p/w342${show.poster_path}` : null, genreNames: show.genres?.map(g => g.name) || [], rating: Number(show.vote_average) || 0, voteCount: Number(show.vote_count) || 0, popularity: Number(show.popularity) || 0, adult: show.adult === true, runtime: Number(show.episode_run_time?.[0]) || null, seasons: (show.seasons || []).filter(x => x.season_number > 0 && x.episode_count > 0).map(x => ({ number: x.season_number, name: x.name || `Série ${x.season_number}`, episodes: x.episode_count, year: Number(x.air_date?.slice(0, 4)) || null })) };
+  }
+  async searchTv(query) { return (await this.request(`/search/tv?include_adult=false&query=${encodeURIComponent(query)}`)).results.map(s => this.formatShow(s)); }
+  async show(id) {
+    const [cs, en] = await Promise.all([this.request(`/tv/${id}?append_to_response=alternative_titles`), this.request(`/tv/${id}`, 'en-US')]);
+    const altTitles = (cs.alternative_titles?.results || []).filter(t => ['CZ', 'SK', 'US', 'GB'].includes(t.iso_3166_1)).map(t => t.title).filter(Boolean);
+    return { ...this.formatShow(cs), englishTitle: en.name || cs.original_name || '', altTitles };
+  }
+  async season(id, number) {
+    const data = await this.request(`/tv/${id}/season/${number}`);
+    return { number: data.season_number, name: data.name || `Série ${number}`, episodes: (data.episodes || []).map(e => ({ season: number, episode: e.episode_number, name: e.name || `Díl ${e.episode_number}`, runtime: Number(e.runtime) || null, airDate: e.air_date || '' })) };
+  }
 }
 
 export function jellyfinHeaders(key) {

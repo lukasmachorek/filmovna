@@ -4,6 +4,7 @@ node_modules/
 # Živá data a tajné údaje (patří jen na NAS)
 data/
 movies/
+shows/
 .env
 .backups/
 

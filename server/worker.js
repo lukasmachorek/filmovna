@@ -4,7 +4,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { destination, resolution, sourceType } from './naming.js';
+import { destination, episodeDestination, resolution, sourceType } from './naming.js';
+import { inspectMedia } from './inspect.js';
 import { allowedCdn, refreshJellyfin } from './providers.js';
 import { mediaChunks } from './transfer.js';
 
@@ -51,7 +52,8 @@ export async function probe(file) {
   const format = result.format.format_name || '';
   const extension = format.includes('matroska') ? 'mkv' : format.includes('webm') ? 'webm' : format.includes('mp4') ? 'mp4' : format.includes('avi') ? 'avi' : format.includes('mpegts') ? 'ts' : format.includes('mpeg') ? 'mpg' : null;
   if (!extension) throw new Error('Formát staženého videa není podporovaný.');
-  return { resolution: resolution(video.width, video.height), extension, width: video.width, height: video.height, duration: Number(result.format.duration), codec: video.codec_name, formats: format };
+  const tracks = type => (result.streams || []).filter(s => s.codec_type === type).map(s => ({ lang: String(s.tags?.language || '').slice(0, 12), title: String(s.tags?.title || '').slice(0, 80), codec: s.codec_name || '', channels: Number(s.channels) || 0 }));
+  return { resolution: resolution(video.width, video.height), extension, width: video.width, height: video.height, duration: Number(result.format.duration), codec: video.codec_name, formats: format, audio: tracks('audio'), subtitles: tracks('subtitle') };
 }
 export function actualExtension(original, media) {
   const ext = String(original || '').toLowerCase();
@@ -66,9 +68,13 @@ export async function checkSpace(root, bytes = 0) {
   if (free < bytes + 256 * 1024 * 1024) throw new Error('Na disku není dost volného místa. Uvolni místo a opakuj úlohu.');
   return free;
 }
+// Film do složky filmů, díl seriálu do Seriál/Season 01.
+export function target(root, job, quality, extension) {
+  return job.kind === 'episode' ? episodeDestination(root, job.show, job.episode, quality, extension) : destination(root, job.movie, quality, extension);
+}
 export async function importMovie(root, part, job, media, persistIntent = () => {}) {
   const quality = [media.resolution, sourceType(job.source.title)].filter(Boolean).join(' ');
-  const dest = destination(root, job.movie, quality, actualExtension(job.originalExtension, media));
+  const dest = target(root, job, quality, actualExtension(job.originalExtension, media));
   await fs.mkdir(dest.folder, { recursive: true });
   const folderStat = await fs.lstat(dest.folder);
   if (folderStat.isSymbolicLink() || !folderStat.isDirectory()) throw new Error('Cílová složka musí být skutečný adresář.');
@@ -98,6 +104,7 @@ export async function importMovie(root, part, job, media, persistIntent = () => 
 export class Worker {
   constructor(store, prehraj, dataDir, moviesDir, dependencies = {}) {
     this.store = store; this.prehraj = prehraj; this.dataDir = dataDir; this.moviesDir = moviesDir;
+    this.showsDir = dependencies.showsDir || moviesDir; this.onEvent = dependencies.onEvent || (() => {});
     this.downloadsDir = join(dataDir, 'downloads');
     this.probe = dependencies.probe || probe; this.fetchMedia = dependencies.fetchMedia || fetchMedia;
     this.connections = Math.max(1, Math.min(4, Math.trunc(Number(dependencies.connections ?? process.env.DOWNLOAD_CONNECTIONS ?? 4)) || 1));
@@ -125,6 +132,8 @@ export class Worker {
     this.store.updateJob(id, { status: 'cancelled', speed: 0, message: 'Stahování bylo zrušeno.' });
     if (this.runningId === id) this.controller?.abort();
   }
+  rootFor(job) { return job.kind === 'episode' ? this.showsDir : this.moviesDir; }
+  emit(type, id) { const job = this.store.job(id); if (job) Promise.resolve().then(() => this.onEvent(type, job)).catch(() => {}); }
   async stop() {
     this.stopping = true; clearTimeout(this.timer); this.controller?.abort();
     await this.current;
@@ -137,7 +146,7 @@ export class Worker {
     try {
       if (job.publishIntent && job.media) {
         const intent = job.publishIntent;
-        const expected = destination(this.moviesDir, job.movie, intent.quality, intent.extension);
+        const expected = target(this.rootFor(job), job, intent.quality, intent.extension);
         const finalStat = intent.path === expected.file ? await fs.lstat(expected.file).catch(e => { if (e.code !== 'ENOENT') throw e; return null; }) : null;
         if (finalStat) {
           if (finalStat.isSymbolicLink() || !finalStat.isFile() || finalStat.size !== intent.bytes || await fileHash(expected.file) !== intent.hash) throw new Error('Cílový soubor už existuje a nepatří k této úloze. Nebyl přepsán.');
@@ -145,13 +154,13 @@ export class Worker {
           await fs.unlink(part).catch(() => {});
           await fs.unlink(join(expected.folder, `.filmovna-${job.id}.ready`)).catch(() => {});
           const refresh = await refreshJellyfin(this.store);
-          this.store.updateJob(job.id, { refreshed: refresh.refreshed, message: refresh.message }); return;
+          this.store.updateJob(job.id, { refreshed: refresh.refreshed, message: refresh.message }); this.emit('done', job.id); return;
         }
       }
       this.store.updateJob(job.id, { status: 'resolving', message: '', speed: 0, attempts: (job.attempts || 0) + 1 });
       resetTimeout();
       await checkSpace(this.downloadsDir);
-      await checkSpace(this.moviesDir);
+      await checkSpace(this.rootFor(job));
       const url = await this.prehraj.resolve(job.source.url, controller.signal);
       if (controller.signal.aborted) throw new Error('Spojení bylo přerušeno.');
       const stat = await fs.stat(part).catch(() => null);
@@ -182,7 +191,7 @@ export class Worker {
       if (/text\/|json|html/i.test(response.headers.get('content-type') || '')) { await response.body?.cancel(); throw new Error('Server místo videa vrátil stránku. Obnov přihlášení k Přehraj.to.'); }
       if (!response.body) throw new Error('Server neposlal obsah souboru.');
       await checkSpace(this.downloadsDir, Math.max(0, total - offset));
-      await checkSpace(this.moviesDir, total);
+      await checkSpace(this.rootFor(job), total);
       const disposition = response.headers.get('content-disposition') || '';
       const originalExtension = (disposition.match(/filename\*?=[^;]*?\.([a-z0-9]{2,4})(?:["';]|$)/i)?.[1] || extname(new URL(url).pathname).slice(1)).toLowerCase();
       this.store.updateJob(job.id, { status: 'downloading', bytes: offset, total, etag: response.headers.get('etag'), lastModified: response.headers.get('last-modified'), originalExtension, connections: 1 });
@@ -209,13 +218,15 @@ export class Worker {
       const contentHash = hash.digest('hex');
       this.store.updateJob(job.id, { status: 'verifying', bytes, total: bytes, speed: 0, contentHash, message: 'Kontroluji video a rozlišení.' });
       const media = await this.probe(part);
-      this.store.updateJob(job.id, { status: 'importing', media, message: 'Ukládám film do knihovny.' });
-      const output = await importMovie(this.moviesDir, part, { ...job, originalExtension, contentHash }, media, intent => this.store.updateJob(job.id, { publishIntent: intent }));
-      this.store.updateJob(job.id, { status: 'done', output: output.path, quality: output.quality, completedAt: new Date().toISOString(), message: 'Film je uložen.', media });
+      let check = null; try { check = inspectMedia(media, job); } catch { /* kontrola je jen informativní */ }
+      this.store.updateJob(job.id, { status: 'importing', media, check, message: job.kind === 'episode' ? 'Ukládám díl do knihovny.' : 'Ukládám film do knihovny.' });
+      const output = await importMovie(this.rootFor(job), part, { ...job, originalExtension, contentHash }, media, intent => this.store.updateJob(job.id, { publishIntent: intent }));
+      this.store.updateJob(job.id, { status: 'done', output: output.path, quality: output.quality, completedAt: new Date().toISOString(), message: job.kind === 'episode' ? 'Díl je uložen.' : 'Film je uložen.', media, check });
       await fs.unlink(output.staging).catch(() => {});
       await fs.unlink(part).catch(() => {});
       const refresh = await refreshJellyfin(this.store);
       this.store.updateJob(job.id, { refreshed: refresh.refreshed, message: refresh.message });
+      this.emit('done', job.id);
     } catch (err) {
       const latest = this.store.job(job.id);
       if (latest?.status === 'cancelled' || latest?.status === 'done') return;
@@ -223,7 +234,9 @@ export class Worker {
       const attempts = latest?.attempts || 1;
       const transient = err instanceof TypeError || ['AbortError', 'TimeoutError'].includes(err.name) || controller.signal.aborted;
       const message = transient ? 'Spojení se přerušilo. Zkusím stahování znovu.' : err.code === 'ENOSPC' ? 'Disk je plný. Uvolni místo a opakuj úlohu.' : err.code === 'EACCES' ? 'Aplikace nemá oprávnění zapisovat do složky.' : err.code === 'ENOENT' ? 'Cílová složka neexistuje. Ověř připojení disku.' : (err.message || 'Stažení selhalo.');
-      this.store.updateJob(job.id, { status: transient && attempts < 3 ? 'queued' : 'failed', speed: 0, message, retryAt: transient && attempts < 3 ? new Date(Date.now() + attempts * 15000).toISOString() : null });
+      const retry = transient && attempts < 3;
+      this.store.updateJob(job.id, { status: retry ? 'queued' : 'failed', speed: 0, message, retryAt: retry ? new Date(Date.now() + attempts * 15000).toISOString() : null });
+      if (!retry) this.emit('failed', job.id);
     } finally { clearTimeout(idleTimer); }
   }
 }
