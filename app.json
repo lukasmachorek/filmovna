@@ -1,0 +1,58 @@
+{
+  "expo": {
+    "name": "Filmovna",
+    "slug": "filmovna",
+    "version": "1.0.0",
+    "scheme": "filmovna",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#F2F2F7",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "cz.filmovna.app",
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png"
+      },
+      "infoPlist": {
+        "CFBundleDevelopmentRegion": "cs",
+        "CFBundleLocalizations": ["cs"],
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        },
+        "NSLocalNetworkUsageDescription": "Filmovna se připojuje k tvé Filmovně na domácím serveru v místní síti."
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-image",
+      [
+        "expo-font",
+        {
+          "fonts": ["./assets/fonts/BricolagePlakat.ttf"]
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 96,
+          "backgroundColor": "#F2F2F7",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#000000"
+          }
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

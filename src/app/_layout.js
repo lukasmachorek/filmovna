@@ -1,0 +1,61 @@
+// Kořen: záložky po přihlášení, jinak Připojit. Nastavení je sheet nad záložkami.
+import { useEffect } from 'react';
+import { Platform } from 'react-native';
+import { Stack } from 'expo-router';
+import { useFonts } from 'expo-font';
+import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { DataProvider, useData } from '../data';
+import { useColors } from '../theme';
+import { ToastProvider } from '../ui/Toast';
+
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
+// V iOS je písmo zabudované (plugin expo-font), na webu se načte tady.
+const FONTY = Platform.OS === 'web' ? { BricolagePlakat: require('../../assets/fonts/BricolagePlakat.ttf') } : {};
+
+function Koren() {
+  const c = useColors();
+  const { auth } = useData();
+  const [fonty] = useFonts(FONTY);
+  const ready = auth !== 'loading' && fonty;
+
+  useEffect(() => { if (ready) SplashScreen.hideAsync().catch(() => {}); }, [ready]);
+  if (!ready) return null;
+
+  return (
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg } }}>
+      <Stack.Protected guard={auth === 'in'}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen
+          name="nastaveni"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Nastavení',
+            headerTintColor: c.accent,
+            headerTitleStyle: { color: c.text },
+            headerStyle: Platform.OS === 'web' ? { backgroundColor: c.bg } : undefined,
+          }}
+        />
+      </Stack.Protected>
+      <Stack.Protected guard={auth !== 'in'}>
+        <Stack.Screen name="pripojit" />
+      </Stack.Protected>
+    </Stack>
+  );
+}
+
+export default function Layout() {
+  return (
+    <SafeAreaProvider>
+      <DataProvider>
+        <ToastProvider>
+          <StatusBar style="auto" />
+          <Koren />
+        </ToastProvider>
+      </DataProvider>
+    </SafeAreaProvider>
+  );
+}

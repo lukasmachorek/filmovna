@@ -1,0 +1,44 @@
+# Sestaví .ipa pro iPhone BEZ podpisu na Macu v cloudu GitHubu.
+# Podepíše ji až AltStore (nebo Sideloadly) na Windows tvým Apple ID (bezplatně, platí 7 dní).
+# Spuštění: GitHub → Actions → „iPhone aplikace“ → Run workflow. Hotový soubor je dole v „Artifacts“.
+name: iPhone aplikace
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Vygenerovat projekt pro Xcode
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Sestavit (bez podpisu)
+        run: |
+          WS=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WS" .xcworkspace)
+          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -40
+
+      - name: Zabalit .ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/*.app Payload/
+          zip -qry Filmovna.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Filmovna-ipa
+          path: Filmovna.ipa
+          retention-days: 30
