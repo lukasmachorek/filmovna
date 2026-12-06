@@ -167,3 +167,34 @@ test('API: one-click best version, watches and episode jobs', { timeout: 20000 }
   r = await call('/api/config', 'PATCH', { notify: { kind: 'ntfy', ntfyUrl: 'ftp://x/y' } }); assert.equal(r.status, 400);
   r = await call('/api/watches/27205', 'DELETE'); assert.equal(r.status, 404);
 });
+
+test('API: failed or cancelled job can be removed with its partial file, Opakovat restarts when resume is impossible', { timeout: 20000 }, async t => {
+  const closers = []; const dir = await tempDir(t, async () => { for (const c of closers) await c(); }); const movies = join(dir, 'movies'); const data = join(dir, 'data');
+  await fs.mkdir(movies);
+  const app = await createApp({ dataDir: data, moviesDir: movies, worker: false, integrations: false });
+  app.worker.tick = () => {};
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve)); const base = `http://127.0.0.1:${app.server.address().port}`;
+  closers.push(async () => { app.server.closeAllConnections(); await app.close(); });
+  const login = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-filmovna': '1' }, body: JSON.stringify({ password: 'a-safe-test-password' }) });
+  const headers = { cookie: login.headers.get('set-cookie').split(';')[0], 'content-type': 'application/json', 'x-filmovna': '1' };
+  const call = async (path, method = 'GET') => { const r = await fetch(base + path, { method, headers }); return { status: r.status, data: await r.json() }; };
+  const job = (id, status, extra = {}) => app.store.saveJob({ id, status, source: { title: 'Želvy Ninja', url: `https://prehraj.to/zelvy/${id.slice(0, 10)}` }, movie: { title: 'Želvy Ninja', year: 2014, tmdbId: 98566 }, bytes: 3, total: 9, attempts: 1, ...extra });
+  const part = id => join(data, 'downloads', id + '.part');
+  await fs.mkdir(join(data, 'downloads'), { recursive: true });
+  const failed = job('11111111-1111-4111-8111-111111111111', 'failed'); const cancelled = job('22222222-2222-4222-8222-222222222222', 'cancelled');
+  const queued = job('33333333-3333-4333-8333-333333333333', 'queued');
+  await fs.writeFile(part(failed.id), 'abc');
+  let r = await call(`/api/jobs/${failed.id}`, 'DELETE'); assert.equal(r.status, 200);
+  assert.equal(app.store.job(failed.id), null); await assert.rejects(fs.stat(part(failed.id)), { code: 'ENOENT' });
+  r = await call(`/api/jobs/${cancelled.id}`, 'DELETE'); assert.equal(r.status, 200); assert.equal(app.store.job(cancelled.id), null);
+  r = await call(`/api/jobs/${queued.id}`, 'DELETE'); assert.equal(r.status, 400); assert.ok(app.store.job(queued.id));
+  r = await call('/api/jobs/44444444-4444-4444-8444-444444444444', 'DELETE'); assert.equal(r.status, 404);
+  // Plain Opakovat keeps the partial file, but after a "cannot resume" error it starts again from zero.
+  const resumable = job('55555555-5555-4555-8555-555555555555', 'failed'); await fs.writeFile(part(resumable.id), 'abc');
+  r = await call(`/api/jobs/${resumable.id}/retry`, 'POST'); assert.equal(r.status, 200);
+  assert.equal(app.store.job(resumable.id).bytes, 3); assert.ok(await fs.stat(part(resumable.id)));
+  const broken = job('66666666-6666-4666-8666-666666666666', 'failed', { restart: true, etag: '"old"' }); await fs.writeFile(part(broken.id), 'abc');
+  r = await call(`/api/jobs/${broken.id}/retry`, 'POST'); assert.equal(r.status, 200);
+  const after = app.store.job(broken.id); assert.equal(after.status, 'queued'); assert.equal(after.bytes, 0); assert.equal(after.etag, null); assert.equal(after.restart, false);
+  await assert.rejects(fs.stat(part(broken.id)), { code: 'ENOENT' });
+});

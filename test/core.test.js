@@ -163,7 +163,7 @@ test('a changed ETag on a resumed range cannot publish a mixed file', async t =>
   const f = await fixture(t); const store = new Store(f.data); const job = { ...makeJob(), etag: '"old"', total: 6 }; store.saveJob(job);
   await fs.mkdir(join(f.data, 'downloads')); await fs.writeFile(join(f.data, 'downloads', job.id + '.part'), 'abc');
   const worker = new Worker(store, { resolve: async () => 'https://s1.premiumcdn.net/bunny.mp4' }, f.data, f.movies, { probe: async () => media, fetchMedia: async () => new Response('def', { status: 206, headers: { 'content-type': 'video/mp4', 'content-range': 'bytes 3-5/6', etag: '"new"' } }) });
-  await worker.process(job); assert.equal(store.job(job.id).status, 'failed'); assert.equal((await fs.readdir(f.movies)).length, 0); store.close();
+  await worker.process(job); assert.equal(store.job(job.id).status, 'failed'); assert.equal(store.job(job.id).restart, true); assert.match(store.job(job.id).message, /Opakovat stáhne film znovu od začátku/); assert.equal((await fs.readdir(f.movies)).length, 0); store.close();
 });
 test('HTTP API enforces authentication, origin and CSRF and never returns stored secrets', { timeout: 15000 }, async t => {
   const f = await fixture(t); const app = await createApp({ dataDir: f.data, moviesDir: f.movies, worker: false });

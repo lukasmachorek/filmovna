@@ -50,6 +50,7 @@ export class Store {
     const job = this.job(id);
     return job ? this.saveJob({ ...job, ...patch, updatedAt: new Date().toISOString() }) : null;
   }
+  removeJob(id) { this.db.prepare('DELETE FROM jobs WHERE id=?').run(id); }
   close() { this.db.close(); }
   // Hlídané filmy: čekají, až se na Přehraj.to objeví verze podle pravidel.
   watches() { return this.db.prepare('SELECT payload FROM watches ORDER BY rowid DESC').all().map(row => JSON.parse(row.payload)); }

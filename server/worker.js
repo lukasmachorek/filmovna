@@ -101,6 +101,9 @@ export async function importMovie(root, part, job, media, persistIntent = () => 
   return { path: dest.file, folder: dest.base, quality, staging };
 }
 
+// Chyby, po kterých rozpracovaný soubor nejde navázat: Opakovat pak stáhne film od začátku.
+const fromStart = message => Object.assign(new Error(`${message} Opakovat stáhne film znovu od začátku.`), { restart: true });
+
 export class Worker {
   constructor(store, prehraj, dataDir, moviesDir, dependencies = {}) {
     this.store = store; this.prehraj = prehraj; this.dataDir = dataDir; this.moviesDir = moviesDir;
@@ -179,13 +182,13 @@ export class Worker {
       }
       const range = response.headers.get('content-range')?.match(/^bytes (\d+)-(\d+)\/(\d+)$/);
       if (response.status === 206 && (!offset || !range || Number(range[1]) !== offset || Number(range[2]) < offset || Number(range[3]) <= Number(range[2]) || (job.total && Number(range[3]) !== job.total))) {
-        await response.body?.cancel(); throw new Error('Server vrátil nesprávný rozsah dat. Opakuj stažení od začátku.');
+        await response.body?.cancel(); throw fromStart('Server vrátil nesprávný rozsah dat.');
       }
       if (response.status === 200) offset = 0;
       if (response.status === 206 && ((job.etag && response.headers.get('etag') && job.etag !== response.headers.get('etag')) || (!job.etag && job.lastModified && response.headers.get('last-modified') && job.lastModified !== response.headers.get('last-modified')))) {
-        await response.body?.cancel(); throw new Error('Soubor na serveru se změnil. Spusť stažení od začátku.');
+        await response.body?.cancel(); throw fromStart('Soubor na serveru se změnil.');
       }
-      if (response.headers.get('content-encoding') && response.headers.get('content-encoding') !== 'identity') { await response.body?.cancel(); throw new Error('Server vrátil neočekávaně zakódovaný přenos. Opakuj stažení od začátku.'); }
+      if (response.headers.get('content-encoding') && response.headers.get('content-encoding') !== 'identity') { await response.body?.cancel(); throw fromStart('Server vrátil neočekávaně zakódovaný přenos.'); }
       const length = Number(response.headers.get('content-length')) || 0;
       const total = range && offset ? Number(range[3]) : length;
       if (/text\/|json|html/i.test(response.headers.get('content-type') || '')) { await response.body?.cancel(); throw new Error('Server místo videa vrátil stránku. Obnov přihlášení k Přehraj.to.'); }
@@ -235,7 +238,7 @@ export class Worker {
       const transient = err instanceof TypeError || ['AbortError', 'TimeoutError'].includes(err.name) || controller.signal.aborted;
       const message = transient ? 'Spojení se přerušilo. Zkusím stahování znovu.' : err.code === 'ENOSPC' ? 'Disk je plný. Uvolni místo a opakuj úlohu.' : err.code === 'EACCES' ? 'Aplikace nemá oprávnění zapisovat do složky.' : err.code === 'ENOENT' ? 'Cílová složka neexistuje. Ověř připojení disku.' : (err.message || 'Stažení selhalo.');
       const retry = transient && attempts < 3;
-      this.store.updateJob(job.id, { status: retry ? 'queued' : 'failed', speed: 0, message, retryAt: retry ? new Date(Date.now() + attempts * 15000).toISOString() : null });
+      this.store.updateJob(job.id, { status: retry ? 'queued' : 'failed', speed: 0, message, retryAt: retry ? new Date(Date.now() + attempts * 15000).toISOString() : null, restart: !!err.restart });
       if (!retry) this.emit('failed', job.id);
     } finally { clearTimeout(idleTimer); }
   }

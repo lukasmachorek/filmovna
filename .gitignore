@@ -14,3 +14,6 @@ artifacts/
 .taste-skill/
 .impeccable/
 *.log
+
+# Mobilní aplikace má vlastní repozitář
+aplikace/

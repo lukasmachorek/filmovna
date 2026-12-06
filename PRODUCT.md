@@ -29,7 +29,7 @@ Na rozdíl od sesterského Filmíčku (streamuje rovnou z Přehraj.to, nic neukl
 
 - Hledání podle názvu, přímého odkazu z Přehraj.to a podle TMDB ID (všechny verze).
 - Výběr metadat z TMDB nebo ruční vyplnění názvu, roku a TMDB ID.
-- Trvalá fronta v SQLite, jeden film současně, až čtyři spojení; zrušit, opakovat, opakovat od začátku, pozastavit frontu.
+- Trvalá fronta v SQLite, jeden film současně, až čtyři spojení; zrušit, opakovat (od začátku sám, když rozpracovaný soubor nejde navázat), odstranit neúspěšné a zrušené, pozastavit frontu.
 - Skutečná rychlost a zbývající čas jen ze serveru; nic se nevymýšlí. Rozlišení se ověří po stažení přes ffprobe, typ zdroje (WEB-DL…) jen z názvu souboru. Jazyk a kvalita ve výsledcích jsou odhad z názvu (odhad z velikosti je označen).
 - Objevování: tipy z TMDB podle Jellyfinu a uložených filmů, swipe vpravo/vlevo, šipky, vrácení poslední volby.
 - Bez build kroku: čisté HTML/CSS/JS z `public/`, přísná CSP (jen vlastní skripty, styly a fonty; obrázky z image.tmdb.org a thumb.prehrajto.cz). Písmo musí být přiložené lokálně.

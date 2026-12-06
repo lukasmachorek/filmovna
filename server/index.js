@@ -73,6 +73,7 @@ export async function createApp(options = {}) {
   }
   const workerDependencies = { showsDir, onEvent: (type, job) => afterJob(type, job).catch(() => {}), ...options.workerDependencies };
   const worker = new Worker(store, prehraj, dataDir, moviesDir, workerDependencies);
+  const removePart = id => fs.unlink(join(dataDir, 'downloads', id + '.part')).catch(e => { if (e.code !== 'ENOENT') throw e; });
   async function enqueue(input) {
     if (!prehraj.hasSession()) throw new ApiError('Nejdřív připoj svůj účet Přehraj.to v Nastavení.');
     const sourceUrl = videoUrl(input.source?.url);
@@ -378,9 +379,20 @@ export async function createApp(options = {}) {
         if (action[2] === 'cancel') worker.cancel(job.id);
         else {
           if (!['failed', 'cancelled'].includes(job.status)) throw new ApiError('Opakovat lze jen neúspěšnou nebo zrušenou úlohu.');
-          if (action[2] === 'restart') { await fs.unlink(join(dataDir, 'downloads', job.id + '.part')).catch(e => { if (e.code !== 'ENOENT') throw e; }); }
-          store.updateJob(job.id, { status: 'queued', speed: 0, attempts: 0, retryAt: null, message: 'Čeká na opakování.', ...(action[2] === 'restart' ? { etag: null, lastModified: null, bytes: 0, total: 0 } : {}) }); worker.tick();
+          // Když rozpracovaný soubor nejde navázat, Opakovat sám začne od začátku.
+          const fromStart = action[2] === 'restart' || job.restart;
+          if (fromStart) await removePart(job.id);
+          store.updateJob(job.id, { status: 'queued', speed: 0, attempts: 0, retryAt: null, restart: false, message: 'Čeká na opakování.', ...(fromStart ? { etag: null, lastModified: null, bytes: 0, total: 0 } : {}) }); worker.tick();
         }
+        return json(res, 200, { ok: true });
+      }
+      // Odstranit neúspěšnou nebo zrušenou úlohu i s rozpracovaným souborem.
+      const one = path.match(/^\/api\/jobs\/([a-f0-9-]{36})$/);
+      if (one && req.method === 'DELETE') {
+        const job = store.job(one[1]); if (!job) throw new ApiError('Úloha neexistuje.', 404);
+        if (!['failed', 'cancelled'].includes(job.status)) throw new ApiError('Odstranit lze jen neúspěšnou nebo zrušenou úlohu.');
+        if (worker.runningId === job.id) throw new ApiError('Stahování se ještě ukončuje. Zkus to za chvíli.', 409);
+        store.removeJob(job.id); await removePart(job.id);
         return json(res, 200, { ok: true });
       }
       throw new ApiError('Požadovaná funkce neexistuje.', 404);
