@@ -234,6 +234,7 @@ export function createClient({ storage, fetchImpl = (...a) => fetch(...a), timeo
     stahnoutNejlepsi: tmdbId => post('/best', { tmdbId }, { timeout: 90000 }),
     stahnout: (source, movie) => post('/jobs', { source, movie }, { timeout: 30000 }),
     uloha: (id, akce) => post(`/jobs/${id}/${akce}`),
+    smazatUlohu: id => request(`/jobs/${id}`, { method: 'DELETE' }),
     hlidat: tmdbId => post('/watches', { tmdbId, auto: true }, { timeout: 30000 }),
     nehlidat: tmdbId => request(`/watches/${tmdbId}`, { method: 'DELETE' }),
     pozastavit: paused => request('/queue', { method: 'PATCH', body: { paused } }),

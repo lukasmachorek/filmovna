@@ -1,4 +1,5 @@
-// Řádek stahování: stav, průběh s procenty a jen skutečná čísla ze serveru. Zrušit / Opakovat.
+// Řádek stahování: stav, průběh s procenty a jen skutečná čísla ze serveru. Zrušit / Opakovat / Odstranit.
+import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { api } from '../api';
 import { useData } from '../data';
@@ -17,9 +18,16 @@ export default function Uloha({ job }) {
   const chyba = job.status === 'failed';
   const detail = job.status === 'downloading' ? prenos(job) : job.message;
 
+  const [busy, setBusy] = useState(false);
+
   const akce = async name => {
     try { await api.uloha(job.id, name); await nactiServer(); }
     catch (err) { toast(err.message, { tone: 'error' }); }
+  };
+  const odstranit = async () => {
+    setBusy(true);
+    try { await api.smazatUlohu(job.id); await nactiServer(); }
+    catch (err) { toast(err.message, { tone: 'error' }); setBusy(false); }
   };
 
   return (
@@ -58,7 +66,17 @@ export default function Uloha({ job }) {
           })}
         />
       ) : job.status === 'failed' || job.status === 'cancelled' ? (
-        <Tlacitko title="Opakovat" icon="arrow.clockwise" size="small" onPress={() => akce('retry')} />
+        <View style={s.actions}>
+          <Tlacitko title="Opakovat" size="small" disabled={busy} onPress={() => akce('retry')} />
+          <Tlacitko
+            icon="xmark"
+            size="small"
+            busy={busy}
+            style={s.round}
+            accessibilityLabel={`Odstranit ${job.movie?.title || 'stahování'} ze seznamu`}
+            onPress={odstranit}
+          />
+        </View>
       ) : null}
     </View>
   );
@@ -70,4 +88,6 @@ const s = StyleSheet.create({
   bold: { fontWeight: '600' },
   track: { height: 6, borderRadius: 3, overflow: 'hidden', marginTop: 2 },
   bar: { height: 6, borderRadius: 3 },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  round: { width: 34, paddingHorizontal: 0 },
 });
