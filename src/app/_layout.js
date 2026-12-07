@@ -1,7 +1,7 @@
 // Kořen: záložky po přihlášení, jinak Připojit. Nastavení je sheet nad záložkami.
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
-import { Stack } from 'expo-router';
+import { Platform, useColorScheme } from 'react-native';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -48,15 +48,27 @@ function Koren() {
   );
 }
 
+// Téma navigace: bez něj má neprůhledná lišta (Objevovat, Nastavení) výchozí bílou barvu
+// i v tmavém režimu. Barvy jsou pevné (hex), dynamické barvy iOS se v lištách nepřepnou.
+function TemaNavigace({ children }) {
+  const tmavy = useColorScheme() === 'dark';
+  const lista = useBarvyListy();
+  const zaklad = tmavy ? DarkTheme : DefaultTheme;
+  const tema = { ...zaklad, colors: { ...zaklad.colors, primary: lista.accent, background: lista.bg, card: lista.bg, text: lista.text } };
+  return <ThemeProvider value={tema}>{children}</ThemeProvider>;
+}
+
 export default function Layout() {
   return (
     <SafeAreaProvider>
-      <DataProvider>
-        <ToastProvider>
-          <StatusBar style="auto" />
-          <Koren />
-        </ToastProvider>
-      </DataProvider>
+      <TemaNavigace>
+        <DataProvider>
+          <ToastProvider>
+            <StatusBar style="auto" />
+            <Koren />
+          </ToastProvider>
+        </DataProvider>
+      </TemaNavigace>
     </SafeAreaProvider>
   );
 }
