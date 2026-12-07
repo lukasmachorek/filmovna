@@ -71,3 +71,53 @@ export class SeerrSync {
     }
   }
 }
+
+// Stav filmu v Seerru: čeká na schválení, zpracovává se, částečně/úplně dostupný, na černé listině.
+// Takový film už v tipech nenabízíme – Seerr o něm ví.
+export const SEERR_KNOWN = new Set([2, 3, 4, 5, 6]);
+const OPEN_REQUEST = new Set([1, 2]); // čeká na schválení, schválený
+
+// Přímé volání Seerr API pod klíčem z Nastavení: tipy (discover, doporučení) a požadavky.
+export class SeerrClient {
+  constructor(store, fetcher = fetch) { this.store = store; this.fetcher = fetcher; }
+  configured() { return Boolean(this.store.get('config', {}).seerrUrl && this.store.secret('seerrApiKey')); }
+  base() { return seerrUrl(this.store.get('config', {}).seerrUrl); }
+  async call(path, {method = 'GET', body, timeout = 15000} = {}) {
+    if (!this.configured()) throw new Error('Seerr není připojený. Doplň jeho adresu a API klíč v Nastavení.');
+    let response;
+    try {
+      response = await this.fetcher(`${this.base()}${path}`, {method, headers: {'X-Api-Key': this.store.secret('seerrApiKey'), Accept: 'application/json', ...(body ? {'Content-Type': 'application/json'} : {})}, body: body ? JSON.stringify(body) : undefined, redirect: 'manual', signal: AbortSignal.timeout(timeout)});
+    } catch { throw new Error('Seerr neodpovídá. Zkus to za chvíli znovu.'); }
+    if (!response.ok) {
+      let detail = ''; try { detail = String((await response.json()).message || ''); } catch { /* bez těla */ }
+      const error = new Error([401, 403].includes(response.status) && !detail ? 'Seerr odmítl API klíč. Zkontroluj ho v Nastavení.' : `Seerr vrátil chybu ${response.status}${detail ? `: ${detail}` : ''}.`);
+      error.status = response.status; throw error;
+    }
+    if (response.status === 204) return null;
+    const text = await response.text();
+    return text ? JSON.parse(text) : null;
+  }
+  // Seerr výsledky mají stránky po 20; jazyk je čeština kvůli popisům.
+  discover(kind, page = 1) {
+    const paths = {trending: '/api/v1/discover/trending', popular: '/api/v1/discover/movies'};
+    return this.call(`${paths[kind]}?page=${page}&language=cs`);
+  }
+  recommendations(tmdbId, page = 1) { return this.call(`/api/v1/movie/${tmdbId}/recommendations?page=${page}&language=cs`); }
+  genres() { return this.call('/api/v1/genres/movie?language=cs'); }
+  /** Založí požadavek na film. Když už požadavek existuje, vrátí null. */
+  async requestMovie(tmdbId) {
+    try { return await this.call('/api/v1/request', {method: 'POST', body: {mediaType: 'movie', mediaId: tmdbId}, timeout: 10000}); }
+    catch (error) { if (error.status === 409) return null; throw error; }
+  }
+  /** Zruší otevřené požadavky na film, který ještě není dostupný. Vrátí počet zrušených. */
+  async cancelMovie(tmdbId) {
+    const media = (await this.call(`/api/v1/movie/${tmdbId}`, {timeout: 10000}))?.mediaInfo;
+    if (!media || media.status === 5) return 0;
+    let cancelled = 0;
+    for (const request of media.requests || []) {
+      if (!OPEN_REQUEST.has(request.status) || !Number.isSafeInteger(request.id)) continue;
+      await this.call(`/api/v1/request/${request.id}`, {method: 'DELETE', timeout: 10000}); cancelled++;
+    }
+    return cancelled;
+  }
+}

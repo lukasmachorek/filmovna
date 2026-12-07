@@ -9,7 +9,7 @@ import { Prehraj, Tmdb, refreshJellyfin, videoUrl, jellyfinHeaders, jellyfinHttp
 import { movieBase, episodeCode } from './naming.js';
 import { Worker } from './worker.js';
 import { Discovery } from './discovery.js';
-import { SeerrSync, seerrUrl } from './seerr.js';
+import { SeerrClient, SeerrSync, seerrUrl } from './seerr.js';
 import { VersionFinder, bestRules, pickBest, describeVersion, describeRules } from './versions.js';
 import { EpisodeFinder, bestEpisodes } from './tv.js';
 import { Watcher, watchHours, WATCH_HOURS } from './watch.js';
@@ -52,13 +52,28 @@ export async function createApp(options = {}) {
   const store = new Store(dataDir);
   const prehraj = options.prehraj || new Prehraj(store);
   const tmdb = options.tmdb || new Tmdb(store);
-  const discovery = options.discovery || new Discovery(store, tmdb, options.jellyfinFetcher);
+  const seerrClient = new SeerrClient(store, options.seerrFetcher);
+  const discovery = options.discovery || new Discovery(store, tmdb, seerrClient);
   const versions = options.versionFinder || new VersionFinder(prehraj, tmdb, options.versions);
   const episodes = new EpisodeFinder(versions, tmdb, options.episodes);
   const seerr = new SeerrSync(store, discovery, {fetcher: options.seerrFetcher, interval: options.seerrInterval});
   const notifier = new Notifier(store, options.notifyFetcher);
   const subtitles = new Subtitles(store, options.subtitlesFetcher);
   const rules = () => bestRules(store.get('config', {}).best);
+  // „Chci vidět“ = požadavek v Seerru. Odebrání (nebo Nezajímá) zruší otevřený požadavek.
+  // Selhání Seerru volbu ve Filmovně nezruší, jen se vrátí jako upozornění.
+  async function seerrLink(movie, before, after) {
+    if (!seerrClient.configured() || before === after) return null;
+    try {
+      if (after === 'saved') {
+        const request = await seerrClient.requestMovie(movie.tmdbId);
+        if (Number.isSafeInteger(request?.id)) store.acceptSeerrRequest(seerrClient.base(), request.id, movie);
+        return { requested: true };
+      }
+      if (before === 'saved') return { cancelled: await seerrClient.cancelMovie(movie.tmdbId) };
+      return null;
+    } catch (error) { return { error: `Seerr: ${error.message}` }; }
+  }
   // Po dokončení: upozornění a případně české titulky; po selhání jen upozornění.
   async function afterJob(type, job) {
     const name = job.kind === 'episode' ? job.movie.title : `${job.movie.title} (${job.movie.year})`;
@@ -193,7 +208,7 @@ export async function createApp(options = {}) {
       }
       if (path === '/api/state' && req.method === 'GET') {
         const config = store.get('config', {});
-        return json(res, 200, { jobs: store.jobs(), disk: await disk(), paused: store.get('paused', false), watches: store.watches(), services: { prehraj: prehraj.hasSession(), prehrajEmail: store.get('prehrajEmail', ''), tmdb: !!store.secret('tmdbToken'), jellyfin: !!store.secret('jellyfinKey') && !!config.jellyfinUrl, notify: notifier.status(), subtitles: subtitles.configured(), subtitlesLogin: !!store.secret('osPassword'), ntfyToken: !!store.secret('ntfyToken'), telegramToken: !!store.secret('telegramToken') }, config: { ...config, best: rules(), bestText: describeRules(rules()), watchHours: watchHours(config), notify: notifySettings(config), subtitles: subtitleSettings(config), moviesDir, showsDir, displayPath: 'usb-hdd/media/movies' } });
+        return json(res, 200, { jobs: store.jobs(), disk: await disk(), paused: store.get('paused', false), watches: store.watches(), services: { prehraj: prehraj.hasSession(), prehrajEmail: store.get('prehrajEmail', ''), tmdb: !!store.secret('tmdbToken'), jellyfin: !!store.secret('jellyfinKey') && !!config.jellyfinUrl, notify: notifier.status(), subtitles: subtitles.configured(), subtitlesLogin: !!store.secret('osPassword'), seerr: seerrClient.configured(), ntfyToken: !!store.secret('ntfyToken'), telegramToken: !!store.secret('telegramToken') }, config: { ...config, best: rules(), bestText: describeRules(rules()), watchHours: watchHours(config), notify: notifySettings(config), subtitles: subtitleSettings(config), moviesDir, showsDir, displayPath: 'usb-hdd/media/movies' } });
       }
       if (path === '/api/library' && req.method === 'GET') return json(res, 200, await library());
       if (path === '/api/preferences' && req.method === 'GET') return json(res, 200, { preferences: store.preferences() });
@@ -202,12 +217,15 @@ export async function createApp(options = {}) {
       if (path === '/api/preferences' && req.method === 'POST') {
         const input = await body(req); const id = Number(input.tmdbId);
         if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647 || !['saved', 'dismissed'].includes(input.status)) throw new ApiError('Neplatná volba filmu.');
-        return json(res, 200, { preference: store.savePreference(await discovery.movie(id), input.status) });
+        const before = store.preference(id)?.status;
+        const saved = store.savePreference(await discovery.movie(id), input.status);
+        return json(res, 200, { preference: saved, seerr: await seerrLink(saved.movie, before, input.status) });
       }
       const preference = path.match(/^\/api\/preferences\/(\d{1,10})$/);
       if (preference && req.method === 'DELETE') {
         const id = Number(preference[1]); if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) throw new ApiError('Neplatné ID filmu.');
-        store.removePreference(id); return json(res, 200, { ok: true });
+        const before = store.preference(id);
+        store.removePreference(id); return json(res, 200, { ok: true, seerr: before ? await seerrLink(before.movie, before.status, null) : null });
       }
       if (path === '/api/discovery' && req.method === 'GET') {
         const page = Math.min(5, Math.max(1, Math.trunc(Number(url.searchParams.get('page'))) || 1));
@@ -399,7 +417,7 @@ export async function createApp(options = {}) {
     } catch (err) { if (!res.headersSent) json(res, err.status || 400, { error: safeError(err) }); else res.end(); }
   });
   server.requestTimeout = 90000; server.headersTimeout = 15000;
-  return { server, store, worker, prehraj, seerr, watcher, notifier, subtitles, enqueue, close: async () => { await seerr.stop(); await watcher.stop(); await worker.stop(); await new Promise(resolve => { server.close(resolve); server.closeIdleConnections(); }); store.close(); } };
+  return { server, store, worker, prehraj, seerr, watcher, notifier, subtitles, enqueue, close: async () => { discovery.flush?.(); await seerr.stop(); await watcher.stop(); await worker.stop(); await new Promise(resolve => { server.close(resolve); server.closeIdleConnections(); }); store.close(); } };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

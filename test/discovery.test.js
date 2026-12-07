@@ -4,44 +4,103 @@ import {promises as fs} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Store} from '../server/storage.js';
-import {Discovery,jellyfinMovies,rankMovies} from '../server/discovery.js';
+import {Discovery,fromSeerr,interleave,slimPage} from '../server/discovery.js';
+import {SeerrClient} from '../server/seerr.js';
 import {createApp} from '../server/index.js';
 
 const movie=(id,extra={})=>({tmdbId:id,title:`Film ${id}`,year:2020,genreIds:[1],rating:7,voteCount:200,releaseDate:'2020-01-01',...extra});
 const candidate=(id,extra={},references=[])=>({movie:movie(id,extra),references});
 async function fixture(t){const dir=await fs.mkdtemp(join(tmpdir(),'filmovna-discovery-'));const store=new Store(dir);t.after(async()=>{store.close();await fs.rm(dir,{recursive:true,force:true});});return store;}
-test('Jellyfin normalization deduplicates providers case-insensitively and retains unidentified titles',()=>{
-  const result=jellyfinMovies([{Type:'Movie',Name:'A',ProviderIds:{Tmdb:'12'},ProductionYear:2020},{Name:'A duplicate',ProviderIds:{tmdb:'12'}},{Name:'B',ProviderIds:{Tmdb:'bad'}},{Type:'Series',Name:'C'}]);
-  assert.equal(result.length,2);assert.equal(result[0].tmdbId,12);assert.equal(result[1].tmdbId,null);
+const seerrItem=(id,extra={})=>({id,mediaType:'movie',title:`Seerr ${id}`,originalTitle:`Orig ${id}`,releaseDate:'2020-05-01',genreIds:[18],voteAverage:7.5,voteCount:300,popularity:10,posterPath:`/p${id}.jpg`,overview:'Popis',adult:false,...extra});
+test('Seerr result maps to a Filmovna movie with Czech genre names',()=>{
+  const m=fromSeerr(seerrItem(5),{18:'Drama'});
+  assert.deepEqual({id:m.tmdbId,title:m.title,year:m.year,poster:m.poster,genres:m.genreNames,rating:m.rating,runtime:m.runtime},{id:5,title:'Seerr 5',year:2020,poster:'https://image.tmdb.org/t/p/w342/p5.jpg',genres:['Drama'],rating:7.5,runtime:null});
 });
-test('ranking excludes owned, saved, dismissed, future and adult movies, merges duplicate recommendations',()=>{
-  const entries=[1,2,3,4,5,6].map(id=>candidate(id));entries.push(candidate(7,{adult:true}),candidate(8,{releaseDate:'2099-01-01'}),candidate(9,{title:'Owned title'}),candidate(6,{},[{title:'Seed',source:'saved',weight:9}]));
-  const result=rankMovies(entries,[],[{movie:movie(2),status:'saved'},{movie:movie(3),status:'dismissed'}],[movie(1),movie(99,{title:'Owned title'})]);
-  assert.deepEqual(result.map(m=>m.tmdbId).sort(),[4,5,6]);assert.equal(result[0].tmdbId,6);assert.match(result[0].reason,/Seed z uložených/);
+test('cached Seerr pages keep only what tips need, including the Seerr status',()=>{
+  const page=slimPage({page:1,results:[{...seerrItem(1),backdropPath:'/b.jpg',mediaInfo:{status:5,requests:[{id:1}],downloadStatus:[]}}]});
+  assert.deepEqual(page.results[0].mediaInfo,{status:5});assert.equal(page.results[0].backdropPath,undefined);assert.equal(page.results[0].title,'Seerr 1');
+  assert.deepEqual(slimPage(null),{results:[]});
 });
-test('saved genres change ranking and dismissed genres reduce their affinity',()=>{
-  const entries=[candidate(1,{genreIds:[1]}),candidate(2,{genreIds:[2]})];
-  assert.equal(rankMovies(entries,[{movie:movie(10,{genreIds:[2]}),weight:3}],[],[])[0].tmdbId,2);
-  assert.equal(rankMovies(entries,[],[{movie:movie(10,{genreIds:[1]}),status:'dismissed'}],[])[0].tmdbId,2);
+test('interleave alternates Seerr sources and skips known, chosen, future, adult and non-movie titles',()=>{
+  const pools=[
+    {reason:'A',items:[seerrItem(1),seerrItem(2),seerrItem(3)]},
+    {reason:'B',items:[seerrItem(1),seerrItem(10,{mediaType:'tv'}),seerrItem(11,{mediaType:'person'}),seerrItem(12,{adult:true}),seerrItem(13,{releaseDate:'2099-01-01'}),seerrItem(14,{releaseDate:''}),seerrItem(15,{mediaInfo:{status:5}}),seerrItem(16,{mediaInfo:{status:3}}),seerrItem(17,{mediaInfo:{status:7}}),seerrItem(18)]},
+  ];
+  const result=interleave(pools,new Set([2]),'2026-12-07');
+  assert.deepEqual(result.map(r=>[r.item.id,r.reason]),[[1,'A'],[17,'B'],[3,'A'],[18,'B']]);
+});
+function fakeSeerr(calls,data={}){
+  return {configured:()=>true,genres:async()=>{calls.push('genres');return [{id:18,name:'Drama'}];},
+    recommendations:async(id,page)=>{calls.push(`recs:${id}:${page}`);return {results:data.recs?.[id]||[]};},
+    discover:async(kind,page)=>{calls.push(`${kind}:${page}`);if(data.fail?.includes(kind))throw new Error('Seerr neodpovídá.');return {results:data[kind]||[]};}};
+}
+test('feed comes from Seerr only: recommendations for saved films, trending, popular; cached until refresh',async t=>{
+  const store=await fixture(t);store.savePreference(movie(10,{title:'Počátek'}),'saved');store.savePreference(movie(20),'dismissed');
+  const calls=[];let tmdbCalls=0;
+  const tmdb={movie:async id=>{tmdbCalls++;return {...movie(id),title:`Český ${id}`,genreNames:['Drama'],runtime:120};}};
+  const discovery=new Discovery(store,tmdb,fakeSeerr(calls,{recs:{10:[seerrItem(1),seerrItem(20)]},trending:[seerrItem(2),seerrItem(10)],popular:[seerrItem(3)]}));
+  let feed=await discovery.feed();
+  assert.deepEqual(feed.movies.map(m=>m.tmdbId),[1,2,3]);assert.equal(feed.source,'seerr');assert.equal(feed.personalized,true);assert.equal(feed.library,null);
+  assert.equal(feed.movies[0].reason,'Podobné jako Počátek · Seerr');assert.equal(feed.movies[1].reason,'Teď frčí · Seerr');assert.equal(feed.movies[2].reason,'Oblíbené · Seerr');
+  assert.equal(feed.movies[0].title,'Seerr 1','bez TMDB tokenu zůstane název ze Seerru');assert.equal(tmdbCalls,0);
+  store.setSecret('tmdbToken','fixture');
+  const before=calls.length;feed=await discovery.feed();assert.equal(calls.length,before,'Seerr je v mezipaměti');
+  assert.equal(feed.movies[0].title,'Český 1');assert.equal(feed.movies[0].runtime,120);
+  await discovery.feed(1,true);assert.ok(calls.length>before,'Obnovit tipy se ptá Seerru znovu');
+});
+test('feed without Seerr asks to connect it; partial Seerr failure keeps the rest',async t=>{
+  const store=await fixture(t);
+  await assert.rejects(new Discovery(store,{},{configured:()=>false}).feed(),/Seerr/);
+  await assert.rejects(new Discovery(store,{},null).feed(),/Seerr/);
+  const calls=[];const feed=await new Discovery(store,{},fakeSeerr(calls,{fail:['trending'],popular:[seerrItem(3)]})).feed();
+  assert.deepEqual(feed.movies.map(m=>m.tmdbId),[3]);assert.equal(feed.personalized,false);assert.match(feed.warning,/Seerru/);
+  await assert.rejects(new Discovery(store,{},fakeSeerr([],{fail:['trending','popular']})).feed(1,true),/neodpovídá/);
+});
+test('Seerr client requests a movie, treats an existing request as done and cancels only open requests',async t=>{
+  const store=await fixture(t);store.set('config',{seerrUrl:'http://seerr:5055/'});store.setSecret('seerrApiKey','fixture-key');
+  const seen=[];
+  const client=new SeerrClient(store,async(url,options)=>{
+    seen.push(`${options.method} ${new URL(url).pathname}`);assert.equal(options.headers['X-Api-Key'],'fixture-key');
+    if(options.method==='POST'){const body=JSON.parse(options.body);assert.deepEqual(body,{mediaType:'movie',mediaId:body.mediaId});return body.mediaId===9?Response.json({message:'Request for this media already exists.'},{status:409}):Response.json({id:44},{status:201});}
+    if(options.method==='DELETE')return new Response(null,{status:204});
+    const id=Number(new URL(url).pathname.split('/').pop());
+    return Response.json({mediaInfo:id===8?{status:5,requests:[{id:1,status:2}]}:{status:3,requests:[{id:2,status:2},{id:3,status:3},{id:4,status:1}]}});
+  });
+  assert.equal((await client.requestMovie(7)).id,44);assert.equal(await client.requestMovie(9),null);
+  assert.equal(await client.cancelMovie(8),0,'dostupný film se nechá být');
+  assert.equal(await client.cancelMovie(7),2);
+  assert.deepEqual(seen.filter(x=>x.startsWith('DELETE')),['DELETE /api/v1/request/2','DELETE /api/v1/request/4']);
+});
+test('saving to Chci vidět creates a Seerr request, removing cancels it, and Seerr outages never block the choice',async t=>{
+  const dir=await fs.mkdtemp(join(tmpdir(),'filmovna-seerr-link-'));const seen=[];let down=false;
+  const app=await createApp({dataDir:join(dir,'data'),moviesDir:dir,worker:false,integrations:false,discovery:{movie:async id=>movie(id),feed:async()=>({movies:[]})},seerrFetcher:async(url,options)=>{
+    if(down)throw new TypeError('fetch failed');seen.push(`${options.method} ${new URL(url).pathname}`);
+    if(options.method==='POST')return Response.json({id:70},{status:201});
+    if(options.method==='DELETE')return new Response(null,{status:204});
+    return Response.json({mediaInfo:{status:3,requests:[{id:70,status:2}]}});
+  }});
+  await new Promise(r=>app.server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${app.server.address().port}/api`;
+  t.after(async()=>{app.server.closeAllConnections();await app.close();await fs.rm(dir,{recursive:true,force:true});});
+  const login=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json','x-filmovna':'1'},body:JSON.stringify({password:'seerr-link-password'})});
+  const headers={cookie:login.headers.get('set-cookie').split(';')[0],'content-type':'application/json','x-filmovna':'1'};
+  const post=body=>fetch(base+'/preferences',{method:'POST',headers,body:JSON.stringify(body)}).then(r=>r.json());
+  assert.equal((await post({tmdbId:5,status:'saved'})).seerr,null,'bez Seerru se nic neposílá');
+  await fetch(base+'/config',{method:'PATCH',headers,body:JSON.stringify({seerrUrl:'http://seerr:5055',seerrApiKey:'fixture-key'})});
+  assert.equal((await (await fetch(base+'/state',{headers})).json()).services.seerr,true);
+  assert.deepEqual((await post({tmdbId:7,status:'saved'})).seerr,{requested:true});assert.deepEqual(seen,['POST /api/v1/request']);
+  assert.ok(app.store.seerrRequest('http://seerr:5055',70),'požadavek je potvrzený, synchronizace ho znovu nevrátí');
+  assert.deepEqual((await post({tmdbId:7,status:'saved'})).seerr,null,'opakované uložení nic nezakládá');
+  assert.deepEqual((await (await fetch(base+'/preferences/7',{method:'DELETE',headers})).json()).seerr,{cancelled:1});
+  assert.deepEqual(seen.slice(1),['GET /api/v1/movie/7','DELETE /api/v1/request/70']);
+  await post({tmdbId:8,status:'dismissed'});assert.equal(seen.length,3,'Nezajímá u neuloženého filmu Seerr neruší');
+  down=true;const offline=await post({tmdbId:9,status:'saved'});
+  assert.equal(offline.preference.status,'saved');assert.match(offline.seerr.error,/Seerr/);
 });
 test('preferences persist and support status changes and removal without touching download jobs',async t=>{
   const store=await fixture(t);store.saveJob({id:'existing',status:'done'});store.savePreference(movie(1),'saved');store.savePreference(movie(1),'dismissed');
   assert.equal(store.preferences().length,1);assert.equal(store.preferences()[0].status,'dismissed');
   store.removePreference(1);assert.equal(store.preferences().length,0);assert.equal(store.jobs().length,1);
   assert.throws(()=>store.savePreference(movie(0),'saved'));assert.throws(()=>store.savePreference(movie(1),'deleted'));
-});
-test('Jellyfin sync paginates, authenticates, caches and keeps last known library on failure',async t=>{
-  const store=await fixture(t);store.set('config',{jellyfinUrl:'http://nas:8096/jellyfin'});store.setSecret('jellyfinKey','fixture-key');let calls=0;
-  const discovery=new Discovery(store,{},async(url,options)=>{calls++;assert.match(options.headers.Authorization,/MediaBrowser .*Token="fixture-key"/);const parsed=new URL(url);assert.equal(parsed.pathname,'/jellyfin/Items');const index=Number(parsed.searchParams.get('StartIndex'));return Response.json({Items:Array.from({length:index?1:200},(_,i)=>({Name:`Film ${index+i}`,Type:'Movie',ProviderIds:{Tmdb:String(index+i+1)}})),TotalRecordCount:201});});
-  assert.equal((await discovery.library()).movies.length,201);assert.equal(calls,2);await discovery.library();assert.equal(calls,2);
-  discovery.fetcher=async()=>{throw new TypeError('fetch failed');};const fallback=await discovery.library(true);assert.equal(fallback.movies.length,201);assert.match(fallback.warning,/poslední načtené/);
-});
-test('feed combines Jellyfin and saved seeds, excludes prior choices and caches upstream calls',async t=>{
-  const store=await fixture(t);store.setSecret('tmdbToken','fixture');store.savePreference(movie(10),'saved');let requests=0;
-  const tmdb={movie:async id=>movie(id),format:m=>m,request:async path=>{requests++;if(path==='/genre/movie/list')return {genres:[{id:1,name:'Drama'}]};return {results:[movie(1),movie(10),movie(11)]};}};
-  const discovery=new Discovery(store,tmdb);discovery.library=async()=>({movies:[movie(1)],configured:true,syncedAt:'2026-01-01',warning:''});
-  const first=await discovery.feed();assert.deepEqual(first.movies.map(m=>m.tmdbId),[11]);assert.match(first.movies[0].reason,/z uložených/);assert.equal(first.library.count,1);assert.equal(first.personalized,true);
-  await discovery.feed();assert.equal(requests,4);store.savePreference(movie(11),'dismissed');assert.equal((await discovery.feed()).movies.length,0);
 });
 test('discovery API protects mutations, validates IDs, stores canonical metadata and reverses choices',async t=>{
   const dir=await fs.mkdtemp(join(tmpdir(),'filmovna-discovery-api-'));let calls=0;

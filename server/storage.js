@@ -71,6 +71,10 @@ export class Store {
     this.db.prepare('INSERT INTO preferences VALUES (?,?,?,?) ON CONFLICT(tmdb_id) DO UPDATE SET status=excluded.status,movie=excluded.movie,updated_at=excluded.updated_at').run(movie.tmdbId,status,JSON.stringify(movie),now);
     return {movie,status,updatedAt:now};
   }
+  preference(id) {
+    const row = this.db.prepare('SELECT * FROM preferences WHERE tmdb_id=?').get(id);
+    return row ? {movie:JSON.parse(row.movie),status:row.status,updatedAt:row.updated_at} : null;
+  }
   removePreference(id) { this.db.prepare('DELETE FROM preferences WHERE tmdb_id=?').run(id); }
   seerrRequest(source, id) { return this.db.prepare('SELECT tmdb_id FROM seerr_requests WHERE source=? AND request_id=?').get(source, id); }
   acceptSeerrRequest(source, id, movie) {

@@ -1,102 +1,88 @@
-import {jellyfinHeaders,jellyfinHttpError} from './providers.js';
+// Tipy na filmy dává Seerr: jeho doporučení k uloženým filmům, trendy a populární filmy.
+// Filmovna nic nepřepočítává, jen vyřadí, co už znáš (uložené, Nezajímá) nebo co Seerr už má.
+import {SEERR_KNOWN} from './seerr.js';
 
-async function mapLimit(values, fn, concurrency=3) {
-  const output=new Array(values.length);let next=0;
-  await Promise.all(Array.from({length:Math.min(concurrency,values.length)},async()=>{while(next<values.length){const i=next++;output[i]=await fn(values[i],i);}}));
+const HOUR = 3600000;
+const SEEDS = 4; // z kolika posledních uložených filmů brát doporučení Seerru
+
+async function mapLimit(values, fn, concurrency = 4) {
+  const output = new Array(values.length); let next = 0;
+  await Promise.all(Array.from({length: Math.min(concurrency, values.length)}, async () => { while (next < values.length) { const i = next++; output[i] = await fn(values[i], i); } }));
   return output;
 }
-export function jellyfinMovies(items) {
-  const seen=new Set();
-  return items.filter(x=>x.Type==='Movie'||!x.Type).map(item=>{
-    const id=Number(Object.entries(item.ProviderIds||{}).find(([key])=>key.toLowerCase()==='tmdb')?.[1]);
-    return {tmdbId:Number.isSafeInteger(id)&&id>0?id:null,title:String(item.Name||''),year:Number(item.ProductionYear)||null,genres:item.Genres||[]};
-  }).filter(movie=>{const key=movie.tmdbId||`${movie.title.toLowerCase()}|${movie.year}`;if(seen.has(key))return false;seen.add(key);return true;});
+
+/** Výsledek ze Seerru ve tvaru filmu Filmovny. */
+export function fromSeerr(item, genreNames = {}) {
+  const genreIds = Array.isArray(item.genreIds) ? item.genreIds : [];
+  return {tmdbId: item.id, title: item.title || item.originalTitle || '', originalTitle: item.originalTitle || '', year: Number(item.releaseDate?.slice(0, 4)) || null, overview: item.overview || '', poster: item.posterPath ? `https://image.tmdb.org/t/p/w342${item.posterPath}` : null, genreIds, genreNames: genreIds.map(id => genreNames[id]).filter(Boolean), rating: Number(item.voteAverage) || 0, voteCount: Number(item.voteCount) || 0, popularity: Number(item.popularity) || 0, releaseDate: item.releaseDate || '', adult: item.adult === true, runtime: null};
 }
-export function rankMovies(candidates, seeds, preferences, owned, genreNames={}, today=new Date().toISOString().slice(0,10)) {
-  const excluded=new Set([...owned.map(m=>m.tmdbId),...preferences.map(p=>p.movie.tmdbId)]);
-  const ownedTitles=new Set(owned.map(m=>`${m.title.toLocaleLowerCase('cs')}|${m.year}`));
-  const weights=new Map();
-  for(const seed of seeds)for(const id of seed.movie.genreIds||[])weights.set(id,(weights.get(id)||0)+seed.weight);
-  for(const pref of preferences.filter(p=>p.status==='dismissed'))for(const id of pref.movie.genreIds||[])weights.set(id,(weights.get(id)||0)-0.65);
-  const unique=new Map();
-  for(const entry of candidates){
-    const m=entry.movie;
-    if(!Number.isSafeInteger(m.tmdbId)||!m.title||!m.year||m.adult||m.releaseDate>today||excluded.has(m.tmdbId)||ownedTitles.has(`${m.title.toLocaleLowerCase('cs')}|${m.year}`))continue;
-    const old=unique.get(m.tmdbId);
-    if(old){old.references.push(...entry.references);continue;}
-    unique.set(m.tmdbId,{...m,references:[...entry.references]});
-  }
-  const scored=[...unique.values()].map(m=>{
-    const references=[...m.references].sort((a,b)=>b.weight-a.weight);
-    const affinity=(m.genreIds||[]).reduce((sum,id)=>sum+Math.sign(weights.get(id)||0)*Math.log1p(Math.abs(weights.get(id)||0)),0);
-    const quality=(m.rating||0)*Math.min(1,(m.voteCount||0)/200)/10;
-    const score=affinity*1.4+references.reduce((sum,r)=>sum+r.weight,0)+quality+Math.log1p(m.popularity||0)*0.12;
-    const topGenre=[...(m.genreIds||[])].sort((a,b)=>(weights.get(b)||0)-(weights.get(a)||0))[0];
-    const reason=references[0]?`Podle filmu ${references[0].title}${references[0].source==='saved'?' z uložených':' v Jellyfinu'}`:(weights.get(topGenre)>0&&genreNames[topGenre]?`Podle tvého zájmu o žánr ${genreNames[topGenre]}`:'Oblíbené na TMDB');
-    const {references:ignored,...movie}=m;return {movie:{...movie,genreNames:(m.genreIds||[]).map(id=>genreNames[id]).filter(Boolean),reason},score};
-  });
-  const result=[],usedGenres=new Map();
-  while(scored.length&&result.length<60){
-    scored.sort((a,b)=>(b.score-(usedGenres.get(b.movie.genreIds?.[0])||0)*0.7)-(a.score-(usedGenres.get(a.movie.genreIds?.[0])||0)*0.7)||a.movie.tmdbId-b.movie.tmdbId);
-    const chosen=scored.shift().movie;result.push(chosen);const g=chosen.genreIds?.[0];usedGenres.set(g,(usedGenres.get(g)||0)+1);
+
+/**
+ * Proloží zdroje Seerru (doporučení ke každému uloženému filmu, trendy, populární) jeden po druhém,
+ * aby žádný zdroj nepřehlušil ostatní. Pořadí uvnitř zdroje je pořadí Seerru.
+ */
+export function interleave(pools, excluded = new Set(), today = new Date().toISOString().slice(0, 10)) {
+  const seen = new Set(excluded), queues = pools.map(pool => ({...pool, i: 0})), result = [];
+  const fits = item => item && (!item.mediaType || item.mediaType === 'movie') && Number.isSafeInteger(item.id) && item.id > 0 && !seen.has(item.id) && item.adult !== true && (item.title || item.originalTitle) && item.releaseDate && item.releaseDate <= today && !SEERR_KNOWN.has(item.mediaInfo?.status);
+  for (let added = true; added;) {
+    added = false;
+    for (const queue of queues) {
+      while (queue.i < queue.items.length) {
+        const item = queue.items[queue.i++];
+        if (!fits(item)) continue;
+        seen.add(item.id); result.push({item, reason: queue.reason}); added = true; break;
+      }
+    }
   }
   return result;
 }
 
+// Ze stránky Seerru si pamatujeme jen to, co tipy potřebují (celé odpovědi jsou zbytečně velké).
+const SLIM = ['id', 'mediaType', 'title', 'originalTitle', 'releaseDate', 'genreIds', 'voteAverage', 'voteCount', 'popularity', 'posterPath', 'overview', 'adult'];
+export function slimPage(data) {
+  return {results: (Array.isArray(data?.results) ? data.results : []).map(item => ({...Object.fromEntries(SLIM.filter(k => item[k] !== undefined).map(k => [k, item[k]])), ...(item.mediaInfo ? {mediaInfo: {status: item.mediaInfo.status}} : {})}))};
+}
+
 export class Discovery {
-  constructor(store,tmdb,fetcher=fetch){this.store=store;this.tmdb=tmdb;this.fetcher=fetcher;this.cache=store.get('discoveryCache',{});this.pending=new Map();this.libraryPending=null;}
-  async cached(key,loader,ttl=86400000){
-    const item=this.cache[key];if(item&&Date.now()-item.at<ttl)return item.value;
-    if(this.pending.has(key))return this.pending.get(key);
-    const task=(async()=>{const value=await loader();this.cache[key]={at:Date.now(),value};const entries=Object.entries(this.cache).sort((a,b)=>b[1].at-a[1].at).slice(0,180);this.cache=Object.fromEntries(entries);this.store.set('discoveryCache',this.cache);return value;})();
-    this.pending.set(key,task);try{return await task;}finally{this.pending.delete(key);}
+  constructor(store, tmdb, seerr) { this.store = store; this.tmdb = tmdb; this.seerr = seerr; this.cache = store.get('discoveryCache', {}); this.pending = new Map(); }
+  async cached(key, loader, ttl = 24 * HOUR) {
+    const item = this.cache[key]; if (item && Date.now() - item.at < ttl) return item.value;
+    if (this.pending.has(key)) return this.pending.get(key);
+    const task = (async () => { const value = await loader(); this.cache[key] = {at: Date.now(), value}; const entries = Object.entries(this.cache).sort((a, b) => b[1].at - a[1].at).slice(0, 400); this.cache = Object.fromEntries(entries); this.persist(); return value; })();
+    this.pending.set(key, task); try { return await task; } finally { this.pending.delete(key); }
   }
-  movie(id){return this.cached(`movie:${id}`,()=>this.tmdb.movie(id),7*86400000);}
-  async library(force=false){
-    const config=this.store.get('config',{}),key=this.store.secret('jellyfinKey');
-    if(!config.jellyfinUrl||!key)return {movies:[],configured:false,syncedAt:null,warning:'Pro doporučení podle knihovny připoj Jellyfin v Nastavení.'};
-    const saved=this.store.get('jellyfinDiscovery',null);
-    if(!force&&saved?.url===config.jellyfinUrl&&Date.now()-Date.parse(saved.syncedAt)<900000)return {...saved,configured:true,warning:''};
-    if(this.libraryPending)return this.libraryPending;
-    this.libraryPending=(async()=>{
-      try{
-        const items=[];let total=0;
-        do{
-          const query=new URLSearchParams({Recursive:'true',IncludeItemTypes:'Movie',Fields:'Genres,ProviderIds,DateCreated',EnableImages:'false',EnableUserData:'false',Limit:'200',StartIndex:String(items.length),SortBy:'DateCreated',SortOrder:'Descending'});
-          const response=await this.fetcher(`${config.jellyfinUrl}/Items?${query}`,{headers:jellyfinHeaders(key),redirect:'manual',signal:AbortSignal.timeout(15000)});
-          if(!response.ok){await response.body?.cancel();throw new Error(jellyfinHttpError(response.status));}
-          const page=await response.json();if(!Array.isArray(page.Items))throw new Error('Jellyfin nevrátil platnou knihovnu.');
-          total=Number(page.TotalRecordCount)||0;items.push(...page.Items);if(!page.Items.length)break;
-        }while(items.length<total&&items.length<5000);
-        const result={url:config.jellyfinUrl,movies:jellyfinMovies(items),syncedAt:new Date().toISOString(),configured:true,warning:total>items.length?'Knihovna je větší než 5 000 filmů; načtena je její nejnovější část.':''};
-        this.store.set('jellyfinDiscovery',result);return result;
-      }catch(error){
-        const fallback=saved?.url===config.jellyfinUrl?saved:{movies:[],syncedAt:null};
-        return {...fallback,configured:true,warning:`Knihovnu se nepodařilo obnovit. ${fallback.syncedAt?'Používám poslední načtené údaje. ':''}${error instanceof TypeError||error.name==='TimeoutError'?'Jellyfin neodpovídá.':error.message}`};
-      }
-    })();try{return await this.libraryPending;}finally{this.libraryPending=null;}
+  // Zápis do SQLite je na SD kartě pomalý: změny se sloučí a uloží jednou.
+  persist() {
+    if (this.saving) return;
+    this.saving = setTimeout(() => { this.saving = null; try { this.store.set('discoveryCache', this.cache); } catch { /* databáze už je zavřená */ } }, 300);
+    this.saving.unref?.();
   }
-  async feed(page=1,force=false){
-    if(!this.store.secret('tmdbToken'))throw new Error('Pro objevování filmů připoj TMDB v Nastavení.');
-    const library=await this.library(force),preferences=this.store.preferences();
-    const saved=preferences.filter(p=>p.status==='saved');
-    const chosen=[];const seen=new Set();
-    for(const entry of [...saved.slice(0,4).map(p=>({id:p.movie.tmdbId,source:'saved',weight:3})),...library.movies.filter(m=>m.tmdbId).slice(0,12).map(m=>({id:m.tmdbId,source:'jellyfin',weight:1}))]){
-      if(!seen.has(entry.id)){chosen.push(entry);seen.add(entry.id);}if(chosen.length===8)break;
-    }
-    const warnings=[];
-    const safe=async(fn,fallback)=>{try{return await fn();}catch(error){warnings.push(error.message);return fallback;}};
-    const seeds=(await mapLimit(chosen,async entry=>{const movie=await safe(()=>this.movie(entry.id),null);return movie?{...entry,movie}:null;})).filter(Boolean);
-    const genreData=await safe(()=>this.cached('genres',()=>this.tmdb.request('/genre/movie/list')), {genres:[]});
-    const genres=Object.fromEntries(genreData.genres.map(g=>[g.id,g.name]));
-    const pools=await mapLimit(seeds,async seed=>{
-      const data=await safe(()=>this.cached(`recommend:${seed.id}:${page}`,()=>this.tmdb.request(`/movie/${seed.id}/recommendations?page=${page}`)),{results:[]});
-      return (data.results||[]).map((m,index)=>({movie:this.tmdb.format(m),references:[{title:seed.movie.title,source:seed.source,weight:seed.weight*3/(1+index/8)}]}));
-    });
-    const popular=await safe(()=>this.cached(`popular:${page}`,()=>this.tmdb.request(`/discover/movie?include_adult=false&include_video=false&sort_by=popularity.desc&vote_count.gte=100&page=${page}`)),{results:[]});
-    const candidates=[...pools.flat(),...(popular.results||[]).map(m=>({movie:this.tmdb.format(m),references:[]}))];
-    if(!candidates.length)throw new Error(warnings[0]||'Filmy se nepodařilo načíst. Zkus to znovu.');
-    const movies=rankMovies(candidates,seeds,preferences,library.movies,genres);
-    return {movies,page,library:{count:library.movies.length,identified:library.movies.filter(m=>m.tmdbId).length,syncedAt:library.syncedAt,configured:library.configured},savedCount:saved.length,warning:[library.warning,warnings.length?'Část doporučení se nepodařila načíst. Zobrazuji dostupné filmy.':''].filter(Boolean).join(' '),personalized:seeds.length>0};
+  flush() { if (this.saving) { clearTimeout(this.saving); this.saving = null; this.store.set('discoveryCache', this.cache); } }
+  movie(id) { return this.cached(`movie:${id}`, () => this.tmdb.movie(id), 7 * 24 * HOUR); }
+  forget(prefix) { this.cache = Object.fromEntries(Object.entries(this.cache).filter(([key]) => !key.startsWith(prefix))); this.persist(); }
+  async feed(page = 1, force = false) {
+    if (!this.seerr?.configured()) throw new Error('Tipy na filmy dává Seerr. Připoj ho v Nastavení (adresa a API klíč).');
+    if (force) this.forget('seerr:');
+    const preferences = this.store.preferences(), saved = preferences.filter(p => p.status === 'saved');
+    const warnings = [];
+    const safe = async (fn, fallback) => { try { return await fn(); } catch (error) { warnings.push(error.message); return fallback; } };
+    const seeds = saved.slice(0, SEEDS).map(p => p.movie);
+    const genres = Object.fromEntries((await safe(() => this.cached('seerr:genres', () => this.seerr.genres(), 7 * 24 * HOUR), [])).map(g => [g.id, g.name]));
+    const recommended = await mapLimit(seeds, async seed => ({reason: `Podobné jako ${seed.title} · Seerr`, items: (await safe(() => this.cached(`seerr:recs:${seed.tmdbId}:${page}`, async () => slimPage(await this.seerr.recommendations(seed.tmdbId, page))), {results: []})).results || []}));
+    const [trending, popular] = await Promise.all([
+      safe(() => this.cached(`seerr:trending:${page}`, async () => slimPage(await this.seerr.discover('trending', page)), 3 * HOUR), {results: []}),
+      safe(() => this.cached(`seerr:popular:${page}`, async () => slimPage(await this.seerr.discover('popular', page)), 6 * HOUR), {results: []}),
+    ]);
+    const pools = [...recommended, {reason: 'Teď frčí · Seerr', items: trending.results || []}, {reason: 'Oblíbené · Seerr', items: popular.results || []}];
+    if (pools.every(pool => !pool.items.length) && warnings.length) throw new Error(warnings[0]);
+    const picked = interleave(pools, new Set(preferences.map(p => p.movie.tmdbId))).slice(0, 40);
+    // Seerr občas vrátí anglický název; český název, žánry a délku doplní TMDB (týden v mezipaměti).
+    const tmdbReady = Boolean(this.store.secret('tmdbToken'));
+    const movies = await mapLimit(picked, async ({item, reason}) => {
+      const base = fromSeerr(item, genres);
+      const details = tmdbReady ? await this.movie(item.id).catch(() => null) : null;
+      return {...base, ...(details ? {title: details.title || base.title, originalTitle: details.originalTitle || base.originalTitle, overview: details.overview || base.overview, poster: details.poster || base.poster, genreNames: details.genreNames?.length ? details.genreNames : base.genreNames, runtime: details.runtime || null} : {}), reason};
+    }, 8);
+    return {movies, page, source: 'seerr', library: null, savedCount: saved.length, personalized: seeds.length > 0, warning: warnings.length ? 'Část tipů ze Seerru se nepodařilo načíst. Ukazuji dostupné filmy.' : ''};
   }
 }
