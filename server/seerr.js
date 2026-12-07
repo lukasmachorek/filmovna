@@ -99,7 +99,7 @@ export class SeerrClient {
   }
   // Seerr výsledky mají stránky po 20; jazyk je čeština kvůli popisům.
   discover(kind, page = 1) {
-    const paths = {trending: '/api/v1/discover/trending', popular: '/api/v1/discover/movies'};
+    const paths = {trending: '/api/v1/discover/trending', popular: '/api/v1/discover/movies', upcoming: '/api/v1/discover/movies/upcoming'};
     return this.call(`${paths[kind]}?page=${page}&language=cs`);
   }
   recommendations(tmdbId, page = 1) { return this.call(`/api/v1/movie/${tmdbId}/recommendations?page=${page}&language=cs`); }

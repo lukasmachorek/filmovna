@@ -8,7 +8,7 @@ import { Store } from './storage.js';
 import { Prehraj, Tmdb, refreshJellyfin, videoUrl, jellyfinHeaders, jellyfinHttpError } from './providers.js';
 import { movieBase, episodeCode } from './naming.js';
 import { Worker } from './worker.js';
-import { Discovery } from './discovery.js';
+import { Discovery, KINDS } from './discovery.js';
 import { SeerrClient, SeerrSync, seerrUrl } from './seerr.js';
 import { VersionFinder, bestRules, pickBest, describeVersion, describeRules } from './versions.js';
 import { EpisodeFinder, bestEpisodes } from './tv.js';
@@ -40,6 +40,13 @@ function jellyUrl(value) {
   let url; try { url = new URL(value); } catch { throw new ApiError('Zadej platnou adresu Jellyfinu, například http://192.168.1.10:8096.'); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new ApiError('Adresa Jellyfinu musí být HTTP nebo HTTPS bez hesla a parametrů.');
   return url.href.replace(/\/$/, '');
+}
+
+// ?druh=mix|trending|popular|upcoming (bez parametru mix, jak to volají starší klienti).
+function discoveryKind(url) {
+  const kind = url.searchParams.get('druh') || 'mix';
+  if (!KINDS.includes(kind)) throw new ApiError('Neznámý druh tipů.');
+  return kind;
 }
 
 export async function createApp(options = {}) {
@@ -229,9 +236,9 @@ export async function createApp(options = {}) {
       }
       if (path === '/api/discovery' && req.method === 'GET') {
         const page = Math.min(5, Math.max(1, Math.trunc(Number(url.searchParams.get('page'))) || 1));
-        return json(res, 200, await discovery.feed(page));
+        return json(res, 200, await discovery.feed(page, false, discoveryKind(url)));
       }
-      if (path === '/api/discovery/refresh' && req.method === 'POST') return json(res, 200, await discovery.feed(1, true));
+      if (path === '/api/discovery/refresh' && req.method === 'POST') return json(res, 200, await discovery.feed(1, true, discoveryKind(url)));
       if (path === '/api/search' && req.method === 'GET') {
         const q = textField(url.searchParams.get('q'), 150); if (q.length < 2) throw new ApiError('Napiš alespoň 2 znaky.');
         const page = Math.min(50, Math.max(1, Math.trunc(Number(url.searchParams.get('page'))) || 1));

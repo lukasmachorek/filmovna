@@ -40,7 +40,8 @@ let route = location.hash.slice(1) || 'search';
 let search = { query: '', results: [], page: 1, hasMore: false, busy: false, error: '', performed: false, filter: 'all', lang: 'all', mode: 'text', versions: null, tmdbId: null, printed: false, kind: 'films', films: null, shows: null, fromPicker: false, showId: null, show: null, season: null, seasonData: null, seasonBusy: false };
 let libraryMovies = []; let libraryShows = []; let showsAvailable = false; let libraryLoaded = false; let libraryError = '';
 let jobFilter = 'active'; let source = null; let metadata = []; let selectedMovie = null; let lastSync = 0; let lastPreferencesSync = 0; let syncing = false; let loggedIn = false; let searchRun = 0;
-let taste = { movies: [], preferences: [], loading: false, loaded: false, error: '', warning: '', library: null, personalized: false, page: 1, busy: false, undo: null, fetchedAt: 0 };
+const TASTE_KINDS = [['mix', 'Pro tebe'], ['trending', 'Teď frčí'], ['popular', 'Populární'], ['upcoming', 'Brzy vyjde']];
+let taste = { kind: 'mix', movies: [], preferences: [], loading: false, loaded: false, error: '', warning: '', library: null, personalized: false, page: 1, busy: false, undo: null, fetchedAt: 0 };
 let savedFilter = 'saved'; let savedQuery = ''; let discoverySelection = null; let tasteRun = 0;
 
 // ---------- formátování ----------
@@ -157,7 +158,7 @@ function movieTile(movie, saved = false) {
 function recommendationsHome() {
   if (!taste.loaded && taste.loading) return `<section class="home-block"><h2 class="display-m">mohlo by tě bavit</h2><div class="tile-grid">${'<div class="tile skeleton"><span class="tile-poster"></span><span class="sk-line"></span></div>'.repeat(6)}</div></section>`;
   const movies = tasteMovies().slice(0, 6);
-  return `<section class="home-block"><div class="block-head"><h2 class="display-m">${taste.personalized ? 'mohlo by tě bavit' : 'tipy na další večer'}</h2><a class="text-link" href="#discover">Objevovat ${icon('arrow')}</a></div><p class="block-intro">${taste.personalized ? 'Seerr doporučuje podle tvých uložených filmů. Klepnutím najdeš všechny verze.' : 'Trendy a oblíbené filmy ze Seerru. Klepnutím na plakát najdeš všechny verze.'}</p>${tasteNotice()}${movies.length ? `<div class="tile-grid">${movies.map(m => movieTile(m)).join('')}</div>` : empty('Tipy jsi prošel.', taste.error ? 'Zkus doporučení načíst znovu.' : 'Tyhle návrhy už znáš. Načti další výběr.', '<button class="button" data-action="taste-more">Načíst další tipy</button>')}</section>`;
+  return `<section class="home-block"><div class="block-head"><h2 class="display-m">${taste.kind !== 'mix' ? TASTE_KINDS.find(([key]) => key === taste.kind)[1].toLocaleLowerCase('cs') : taste.personalized ? 'mohlo by tě bavit' : 'tipy na další večer'}</h2><a class="text-link" href="#discover">Objevovat ${icon('arrow')}</a></div><p class="block-intro">${taste.personalized ? 'Seerr doporučuje podle tvých uložených filmů. Klepnutím najdeš všechny verze.' : 'Trendy a oblíbené filmy ze Seerru. Klepnutím na plakát najdeš všechny verze.'}</p>${tasteNotice()}${movies.length ? `<div class="tile-grid">${movies.map(m => movieTile(m)).join('')}</div>` : empty('Tipy jsi prošel.', taste.error ? 'Zkus doporučení načíst znovu.' : 'Tyhle návrhy už znáš. Načti další výběr.', '<button class="button" data-action="taste-more">Načíst další tipy</button>')}</section>`;
 }
 function discoverContent() {
   if (!state.services.seerr) return empty('Nejdřív připoj Seerr.', 'Tipy na filmy teď dává Seerr. Stačí jeho adresa a API klíč.', '<a class="button" href="#settings">Otevřít Nastavení</a>');
@@ -170,7 +171,7 @@ function discoverContent() {
 }
 function discoverPage() {
   const savedCount = taste.preferences.filter(p => p.status === 'saved').length;
-  return `${heading('objevovat', 'Tipy dává Seerr. Vpravo si film uložíš a v Seerru se založí požadavek. Vlevo ho vyřadíš z dalších tipů.', `<button class="button" data-action="taste-refresh" ${taste.loading ? 'disabled' : ''}>${icon('refresh')} Obnovit tipy</button>`)}<p class="summary-line">${taste.library?.configured ? `${taste.library.count.toLocaleString('cs-CZ')} filmů v Jellyfinu · ${taste.library.identified.toLocaleString('cs-CZ')} s TMDB ID · ` : ''}<a class="text-link" href="#saved">${plural(savedCount, 'uložený tip', 'uložené tipy', 'uložených tipů')}</a></p><div id="discovery-content" aria-live="polite" aria-busy="${taste.loading || taste.busy}">${discoverContent()}</div>`;
+  return `${heading('objevovat', 'Tipy dává Seerr. Vpravo si film uložíš a v Seerru se založí požadavek. Vlevo ho vyřadíš z dalších tipů.', `<button class="button" data-action="taste-refresh" ${taste.loading ? 'disabled' : ''}>${icon('refresh')} Obnovit tipy</button>`)}<div class="toolbar"><div class="tabs" role="group" aria-label="Druh tipů">${TASTE_KINDS.map(([key, label]) => `<button class="tab" aria-pressed="${taste.kind === key}" data-action="taste-kind" data-kind="${key}">${label}</button>`).join('')}</div></div><p class="summary-line">${taste.kind === 'upcoming' ? 'Filmy, které teprve vyjdou. Ulož si je a Seerr je bude mít mezi požadavky. · ' : ''}<a class="text-link" href="#saved">${plural(savedCount, 'uložený tip', 'uložené tipy', 'uložených tipů')}</a></p><div id="discovery-content" aria-live="polite" aria-busy="${taste.loading || taste.busy}">${discoverContent()}</div>`;
 }
 function watchRows() {
   const query = savedQuery.toLocaleLowerCase('cs');
@@ -200,7 +201,7 @@ function renderTaste() {
 async function loadTaste(force = false, page = 1) {
   if (!loggedIn || taste.loading || taste.busy || (!force && page === 1 && Date.now() - taste.fetchedAt < 30000)) return;
   const run = ++tasteRun; taste.loading = true; taste.error = ''; renderTaste();
-  const results = await Promise.allSettled([api('/preferences'), state.services.seerr ? api(force ? '/discovery/refresh' : `/discovery?page=${page}`, force ? { method: 'POST' } : {}) : Promise.resolve(null)]);
+  const results = await Promise.allSettled([api('/preferences'), state.services.seerr ? api(force ? `/discovery/refresh?druh=${taste.kind}` : `/discovery?page=${page}&druh=${taste.kind}`, force ? { method: 'POST' } : {}) : Promise.resolve(null)]);
   if (run !== tasteRun) return;
   if (results[0].status === 'fulfilled') taste.preferences = results[0].value.preferences;
   else taste.error = results[0].reason.message;
@@ -766,6 +767,7 @@ document.addEventListener('click', async event => {
   const action = button.dataset.action;
   if (button.tagName === 'BUTTON') event.preventDefault();
   try {
+    if (action === 'taste-kind' && button.dataset.kind !== taste.kind) { taste.kind = button.dataset.kind; taste.movies = []; taste.page = 1; taste.loaded = false; taste.loading = false; taste.fetchedAt = 0; taste.undo = null; await loadTaste(false, 1); }
     if (action === 'taste-refresh') await loadTaste(true);
     if (action === 'taste-more') await loadTaste(false, taste.page < 5 ? taste.page + 1 : 1);
     if (action === 'taste-vote') await voteMovie(Number(button.dataset.id), button.dataset.status);

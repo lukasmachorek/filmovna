@@ -48,6 +48,18 @@ test('feed comes from Seerr only: recommendations for saved films, trending, pop
   assert.equal(feed.movies[0].title,'Český 1');assert.equal(feed.movies[0].runtime,120);
   await discovery.feed(1,true);assert.ok(calls.length>before,'Obnovit tipy se ptá Seerru znovu');
 });
+test('single lists: trending/popular take two Seerr pages, upcoming keeps future films with their release date',async t=>{
+  const store=await fixture(t);store.savePreference(movie(10),'saved');const calls=[];
+  const seerr=fakeSeerr(calls,{trending:[seerrItem(1),seerrItem(2)],upcoming:[seerrItem(5,{releaseDate:'2099-03-04'}),seerrItem(6,{releaseDate:'2099-01-01',mediaInfo:{status:2}})]});
+  const discovery=new Discovery(store,{},seerr);
+  const trending=await discovery.feed(2,false,'trending');
+  assert.deepEqual(calls.filter(c=>c.startsWith('trending')),['trending:3','trending:4']);assert.ok(!calls.some(c=>c.startsWith('recs')),'jen trendy, bez doporučení');
+  assert.deepEqual(trending.movies.map(m=>[m.tmdbId,m.reason]),[[1,'Teď frčí · Seerr'],[2,'Teď frčí · Seerr']]);assert.equal(trending.kind,'trending');assert.equal(trending.personalized,false);
+  const upcoming=await discovery.feed(1,false,'upcoming');
+  assert.deepEqual(upcoming.movies.map(m=>m.tmdbId),[5]);assert.equal(upcoming.movies[0].reason,'Vyjde 4. 3. 2099 · Seerr');
+  assert.equal((await discovery.feed(1,false,'mix')).movies.some(m=>m.tmdbId===5),false,'v mixu budoucí filmy nejsou');
+  await assert.rejects(discovery.feed(1,false,'horor'),/druh/);
+});
 test('feed without Seerr asks to connect it; partial Seerr failure keeps the rest',async t=>{
   const store=await fixture(t);
   await assert.rejects(new Discovery(store,{},{configured:()=>false}).feed(),/Seerr/);
@@ -118,6 +130,7 @@ test('discovery API protects mutations, validates IDs, stores canonical metadata
   assert.equal((await (await fetch(base+'/preferences',{headers})).json()).preferences[0].movie.title,'Film 7');
   assert.equal((await (await fetch(base+'/metadata?id=7',{headers})).json()).movies[0].tmdbId,7);
   assert.equal((await (await fetch(base+'/discovery?page=100',{headers})).json()).page,5);
+  assert.equal((await fetch(base+'/discovery?druh=horor',{headers})).status,400);
   await post({tmdbId:7,status:'dismissed'});assert.equal((await (await fetch(base+'/preferences',{headers})).json()).preferences[0].status,'dismissed');
   assert.equal((await fetch(base+'/preferences/7',{method:'DELETE',headers})).status,200);assert.equal((await (await fetch(base+'/preferences',{headers})).json()).preferences.length,0);
 });

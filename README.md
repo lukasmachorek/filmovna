@@ -6,7 +6,7 @@ Webová aplikace v češtině pro **CasaOS / Docker**: vyhledávání na Přehra
 
 - Objevování filmů po kartách: potažení vpravo / Chci vidět uloží film, vlevo / Nezajímá ho vyřadí. Poslední volbu lze vrátit; dostupná jsou také tlačítka a šipky klávesnice.
 - Trvalý seznam Uložené společný pro všechna zařízení přihlášená do stejné Filmovny. Kliknutí na film vyhledá český, případně původní název na Přehraj.to a přenese správné TMDB ID do výběru metadat. Soubor i kvalitu vybírá uživatel.
-- Tipy na filmy dává Seerr: jeho doporučení k posledním čtyřem uloženým filmům, trendy a populární filmy, prostřídané mezi sebou. Filmovna vyřadí, co už máš uložené nebo vyřazené a co Seerr zná jako požadované nebo dostupné. Český název, žánry a délku doplní TMDB. Odebírání tipů nemaže žádná videa.
+- Tipy na filmy dává Seerr. Objevování má přepínač Pro tebe (doporučení Seerru k posledním čtyřem uloženým filmům, trendy a populární filmy, prostřídané mezi sebou), Teď frčí, Populární a Brzy vyjde (filmy před premiérou, s datem). Filmovna vyřadí, co už máš uložené nebo vyřazené a co Seerr zná jako požadované nebo dostupné. Český název, žánry a délku doplní TMDB. Odebírání tipů nemaže žádná videa.
 - Vyhledávání skutečných výsledků Přehraj.to, náhledy, velikost, délka a dostupné označení kvality; možnost vložit přímý odkaz.
 - Přihlášení přes e-mail a heslo, případně cookie `refresh_token`. Heslo Přehraj.to se neukládá, uloží se šifrovaná relace.
 - Vyhledání metadat v TMDB s výběrem správné shody. Bez TMDB tokenu lze ručně zadat název, rok a TMDB ID.
