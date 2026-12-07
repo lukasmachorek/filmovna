@@ -5,7 +5,6 @@ import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { api } from '../api';
 import { useData, zapamatuj } from '../data';
-import { plural } from '../format';
 import { useCesty } from '../skupina';
 import { type, useColors } from '../theme';
 import { useOmezitPohyb } from '../ui/hooks';
@@ -117,10 +116,9 @@ export default function Objevovat() {
   }, [historie, vratVolbu, toast]);
 
   const [top, next] = feed.cards;
-  const info = feed.info
-    ? feed.personalized
-      ? `Podle ${plural(feed.info.identified || feed.info.count, 'filmu', 'filmů', 'filmů')} v Jellyfinu`
-      : 'Oblíbené filmy z TMDB. Až bude knihovna v Jellyfinu, tipy se přizpůsobí.'
+  // Tipy dává Seerr (Filmovna 1.4+): doporučení k uloženým filmům, trendy a populární.
+  const info = feed.page > 0
+    ? feed.personalized ? 'Tipy ze Seerru podle tvých uložených filmů' : 'Trendy a oblíbené filmy ze Seerru'
     : '';
 
   let obsah;
