@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import SegmentedControl from '@react-native-segmented-control/segmented-control';
 import { api } from '../api';
 import { useData, zapamatuj } from '../data';
 import { useCesty } from '../skupina';
@@ -16,6 +17,13 @@ import Tlacitko from '../ui/Tlacitko';
 import { useToast } from '../ui/Toast';
 
 const MAX_STRANEK = 5;
+// Druhy tipů ze Seerru (Filmovna 1.5+). Starší server druh ignoruje a pošle mix.
+const DRUHY = [
+  { key: 'mix', label: 'Pro tebe' },
+  { key: 'trending', label: 'Trendy', info: 'Co teď frčí podle Seerru' },
+  { key: 'popular', label: 'Populární', info: 'Populární filmy ze Seerru' },
+  { key: 'upcoming', label: 'Brzy vyjde', info: 'Filmy, které teprve vyjdou. Datum premiéry je na kartě.' },
+];
 
 function KulateTlacitko({ icon, label, size, prominent, disabled, onPress, color }) {
   const c = useColors();
@@ -46,14 +54,19 @@ export default function Objevovat() {
   const [historie, setHistorie] = useState([]);
   const seen = useRef(new Set());
   const busy = useRef(false);
+  const [druh, setDruh] = useState(0);
+  const druhRef = useRef('mix');
+  const beh = useRef(0); // při přepnutí druhu se starší načítání zahodí
   const karta = useRef(null);
 
   const nacti = useCallback(async (page, refresh = false) => {
     if (busy.current) return;
     busy.current = true;
+    const run = beh.current, kind = druhRef.current;
     setFeed(f => ({ ...f, loading: true, error: null }));
     try {
-      const data = refresh ? await api.obnovitTipy() : await api.tipy(page);
+      const data = refresh ? await api.obnovitTipy(kind) : await api.tipy(page, kind);
+      if (run !== beh.current) return;
       zapamatuj(data.movies);
       const first = refresh || page === 1;
       if (first) seen.current = new Set();
@@ -70,11 +83,23 @@ export default function Objevovat() {
         end: (data.page || page) >= MAX_STRANEK || !fresh.length,
       }));
     } catch (err) {
-      setFeed(f => ({ ...f, loading: false, error: err }));
+      if (run === beh.current) setFeed(f => ({ ...f, loading: false, error: err }));
     } finally {
-      busy.current = false;
+      if (run === beh.current) busy.current = false;
     }
   }, []);
+
+  const prepni = useCallback(index => {
+    if (index === druh || !DRUHY[index]) return;
+    beh.current++;
+    busy.current = false;
+    druhRef.current = DRUHY[index].key;
+    setDruh(index);
+    setHistorie([]);
+    seen.current = new Set();
+    setFeed({ cards: [], page: 0, info: null, warning: '', personalized: false, loading: true, error: null, end: false });
+    nacti(1);
+  }, [druh, nacti]);
 
   useEffect(() => { nacti(1); }, [nacti]);
 
@@ -118,7 +143,7 @@ export default function Objevovat() {
   const [top, next] = feed.cards;
   // Tipy dává Seerr (Filmovna 1.4+): doporučení k uloženým filmům, trendy a populární.
   const info = feed.page > 0
-    ? feed.personalized ? 'Tipy ze Seerru podle tvých uložených filmů' : 'Trendy a oblíbené filmy ze Seerru'
+    ? DRUHY[druh].info || (feed.personalized ? 'Tipy ze Seerru podle tvých uložených filmů' : 'Trendy a oblíbené filmy ze Seerru')
     : '';
 
   let obsah;
@@ -160,6 +185,9 @@ export default function Objevovat() {
         { icon: 'arrow.clockwise', label: 'Obnovit tipy', onPress: () => nacti(1, true) },
         { icon: 'gearshape', label: 'Nastavení', onPress: cesty.nastaveni },
       ]} />
+      <View style={s.segment}>
+        <SegmentedControl values={DRUHY.map(d => d.label)} selectedIndex={druh} onChange={e => prepni(e.nativeEvent.selectedSegmentIndex)} />
+      </View>
       {feed.warning || info ? (
         <View style={s.info}>
           {feed.warning ? <Ikona name="exclamationmark.triangle.fill" size={14} color={c.soft} /> : null}
@@ -178,6 +206,7 @@ export default function Objevovat() {
 
 const s = StyleSheet.create({
   screen: { flex: 1 },
+  segment: { marginHorizontal: 16, marginTop: 4 },
   info: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 2 },
   infoText: { flex: 1 },
   stack: { flex: 1, marginHorizontal: 16, marginTop: 10, marginBottom: 6 },

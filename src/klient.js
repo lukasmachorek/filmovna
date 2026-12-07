@@ -221,8 +221,8 @@ export function createClient({ storage, fetchImpl = (...a) => fetch(...a), timeo
       return aktivni || adresa || VYCHOZI_ADRESA;
     },
 
-    tipy: (page = 1) => get(`/discovery?page=${page}`),
-    obnovitTipy: () => post('/discovery/refresh'),
+    tipy: (page = 1, druh = 'mix') => get(`/discovery?page=${page}&druh=${druh}`),
+    obnovitTipy: (druh = 'mix') => post(`/discovery/refresh?druh=${druh}`),
     preference: () => get('/preferences'),
     ulozitPreferenci: (tmdbId, status) => post('/preferences', { tmdbId, status }),
     odebratPreferenci: tmdbId => request(`/preferences/${tmdbId}`, { method: 'DELETE' }),
