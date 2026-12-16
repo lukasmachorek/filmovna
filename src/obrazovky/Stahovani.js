@@ -5,6 +5,7 @@ import SegmentedControl from '@react-native-segmented-control/segmented-control'
 import { api } from '../api';
 import { useData } from '../data';
 import { AKTIVNI } from '../format';
+import { useCesty } from '../skupina';
 import { useColors } from '../theme';
 import { Lista } from '../ui/Lista';
 import { Sekce } from '../ui/Seznam';
@@ -18,6 +19,7 @@ export default function Stahovani() {
   const c = useColors();
   const toast = useToast();
   const { server, nactiServer } = useData();
+  const cesty = useCesty();
   const [tab, setTab] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -39,18 +41,21 @@ export default function Stahovani() {
   };
 
   const prazdne = [
-    ['arrow.down.circle.fill', 'Nic se nestahuje.', 'Najdi film v Hledat a v detailu klepni na Najít verze na Přehraj.to.'],
+    ['arrow.down.circle.fill', 'Nic se nestahuje.', 'Najdi film v Hledat a v detailu klepni na Najít verze na Přehraj.to. Nebo vlož odkaz z Přehraj.to tlačítkem s řetízkem nahoře.'],
     ['checkmark.circle.fill', 'Zatím nic hotového.', 'Stažené filmy se ukážou tady i v Knihovně.'],
     ['checkmark.circle.fill', 'Není co řešit.', 'Když stahování selže, najdeš ho tady i s důvodem.'],
   ][tab];
 
   return (
     <>
-      <Lista buttons={[{
-        icon: server.paused ? 'play.fill' : 'pause.fill',
-        label: server.paused ? 'Spustit frontu' : 'Pozastavit frontu',
-        onPress: prepnout,
-      }]} />
+      <Lista buttons={[
+        { icon: 'link', label: 'Stáhnout z odkazu', onPress: () => cesty.odkaz() },
+        {
+          icon: server.paused ? 'play.fill' : 'pause.fill',
+          label: server.paused ? 'Spustit frontu' : 'Pozastavit frontu',
+          onPress: prepnout,
+        },
+      ]} />
       <ScrollView
         style={{ backgroundColor: c.bg }}
         contentInsetAdjustmentBehavior="automatic"

@@ -4,6 +4,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput } from 're
 import { Stack } from 'expo-router';
 import { api, storage } from '../api';
 import { zapamatuj } from '../data';
+import { jeOdkaz } from '../format';
 import { useCesty } from '../skupina';
 import { type, useBarvyListy, useColors } from '../theme';
 import { Lista } from '../ui/Lista';
@@ -52,7 +53,7 @@ export default function Hledat() {
 
   useEffect(() => {
     const text = q.trim();
-    if (text.length < 2) { pozadavek.current++; return undefined; }
+    if (text.length < 2 || jeOdkaz(text)) { pozadavek.current++; return undefined; }
     const timer = setTimeout(() => hledej(text), 400);
     return () => clearTimeout(timer);
   }, [q, hledej]);
@@ -63,7 +64,13 @@ export default function Hledat() {
 
   const text = q.trim();
   let obsah;
-  if (text.length < 2) {
+  if (jeOdkaz(text)) {
+    obsah = (
+      <Sekce title="Odkaz" footer="Z odkazu na video z Přehraj.to stáhneš soubor rovnou. Jen vybereš, ke kterému filmu patří.">
+        <Radek title="Stáhnout z tohoto odkazu" subtitle={text} subtitleLines={1} icon="link" chevron onPress={() => cesty.odkaz(text)} />
+      </Sekce>
+    );
+  } else if (text.length < 2) {
     obsah = nedavna.length ? (
       <Sekce
         title="Nedávná hledání"
@@ -79,7 +86,7 @@ export default function Hledat() {
       <Prazdne
         icon="magnifyingglass"
         title="Najdi film podle názvu"
-        message="Hledá v TMDB česky i anglicky. Z detailu filmu ho uložíš do Chci vidět nebo stáhneš na NAS."
+        message="Hledá v TMDB česky i anglicky. Z detailu filmu ho uložíš do Chci vidět nebo stáhneš na NAS. Můžeš sem vložit i odkaz z Přehraj.to."
       />
     );
   } else if (stav.error) {
@@ -100,9 +107,9 @@ export default function Hledat() {
     <>
       <Stack.SearchBar
         ref={pole}
-        placeholder="Film podle názvu"
+        placeholder="Film nebo odkaz z Přehraj.to"
         onChangeText={e => setQ(e.nativeEvent.text)}
-        onSearchButtonPress={e => { const t = e.nativeEvent.text || q; setQ(t); zapamatujHledani(t); }}
+        onSearchButtonPress={e => { const t = e.nativeEvent.text || q; setQ(t); if (jeOdkaz(t)) cesty.odkaz(t.trim()); else zapamatujHledani(t); }}
         onCancelButtonPress={() => setQ('')}
         autoCapitalize="none"
         hideWhenScrolling={false}

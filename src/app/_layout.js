@@ -40,6 +40,17 @@ function Koren() {
             headerStyle: Platform.OS === 'web' ? { backgroundColor: c.bg } : undefined,
           }}
         />
+        <Stack.Screen
+          name="odkaz"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Stáhnout z odkazu',
+            headerTintColor: lista.accent,
+            headerTitleStyle: { color: lista.text },
+            headerStyle: Platform.OS === 'web' ? { backgroundColor: c.bg } : undefined,
+          }}
+        />
       </Stack.Protected>
       <Stack.Protected guard={auth !== 'in'}>
         <Stack.Screen name="pripojit" />

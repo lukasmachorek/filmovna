@@ -16,6 +16,7 @@ export function useCesty() {
     verze: id => router.push(`/(tabs)/${skupina}/film/${id}/verze`),
     stahovani: () => router.push(`/(tabs)/${skupina}/stahovani`),
     nastaveni: () => router.push('/nastaveni'),
+    odkaz: url => router.push(url ? { pathname: '/odkaz', params: { url } } : '/odkaz'),
     zalozka: name => router.navigate(`/(tabs)/(${name})`),
   }), [router, skupina]);
 }

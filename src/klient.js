@@ -172,6 +172,8 @@ export function createClient({ storage, fetchImpl = (...a) => fetch(...a), timeo
     stavServeru: () => get('/state'),
     verze: id => get(`/versions?id=${id}`, { timeout: 90000 }),
     stahnoutNejlepsi: tmdbId => post('/best', { tmdbId }, { timeout: 90000 }),
+    /** Z odkazu na Přehraj.to zjistí adresu souboru a jeho název. */
+    zdroj: url => post('/source', { url }),
     stahnout: (source, movie) => post('/jobs', { source, movie }, { timeout: 30000 }),
     uloha: (id, akce) => post(`/jobs/${id}/${akce}`),
     smazatUlohu: id => request(`/jobs/${id}`, { method: 'DELETE' }),

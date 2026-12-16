@@ -81,6 +81,15 @@ export function uroven(text) {
   return 0;
 }
 
+/** Pravděpodobný název filmu z názvu souboru: „Duna.Cast.druha.2024.1080p.WEB-DL.mkv“ → „Duna Cast druha“. */
+export function odhadNazvu(soubor) {
+  return String(soubor || '').replace(/\.(mkv|mp4|avi|mov)$/i, '').replace(/[._]/g, ' ')
+    .split(/\b(?:19\d{2}|20\d{2}|2160p|1080p|720p|BluRay|WEB[ ._-]?DL|WEBRip|CZ|EN|titulky|dabing)\b/i)[0].replace(/\s+/g, ' ').replace(/[\s([{\-–]+$/, '').trim();
+}
+
+/** Je text odkaz (a ne název filmu)? */
+export const jeOdkaz = text => /^https?:\/\//i.test(String(text || '').trim()) || /^(www\.)?prehraj\.to\//i.test(String(text || '').trim());
+
 /** Odkaz na Přehraj.to jen pro skutečné adresy přes HTTPS. */
 export function prehrajOdkaz(url) {
   return /^https:\/\/(www\.)?prehraj\.to\/[^\s]+$/i.test(String(url || '')) ? url : null;
