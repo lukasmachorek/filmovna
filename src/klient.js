@@ -1,8 +1,8 @@
 // Spojení s Filmovnou na Raspberry Pi. Čistý JavaScript bez React Native,
 // aby šel otestovat i v Node proti skutečnému serveru.
 
-export const VYCHOZI_ADRESA = '';
-export const PRIKLAD_ADRESY = 'https://rpi.tvuj-tailnet.ts.net';
+export const VYCHOZI_ADRESA = 'https://rpi-1.tail88a8bc.ts.net';
+export const PRIKLAD_ADRESY = VYCHOZI_ADRESA;
 const RELACE = 'filmovna_session';
 const KLICE = { adresa: 'filmovna.adresa', heslo: 'filmovna.heslo', relace: 'filmovna.relace' };
 // Dřívější verze ukládaly zvlášť adresu pro Tailscale. Při načtení se z ní stane jediná adresa.
