@@ -16,8 +16,6 @@ export function Prazdne({ icon, title, message, children, style }) {
   );
 }
 
-const MISTNI_SIT = 'Na iPhonu zkontroluj, že má Filmovna povolenou místní síť: Nastavení › Soukromí a zabezpečení › Místní síť.';
-
 /** Chyba ze serveru nebo sítě, s tlačítkem Zkusit znovu. */
 export function Chyba({ error, onRetry, style, compact }) {
   const c = useColors();
@@ -29,7 +27,6 @@ export function Chyba({ error, onRetry, style, compact }) {
         <Ikona name={sit ? 'wifi.exclamationmark' : 'exclamationmark.triangle.fill'} size={20} color={c.red} />
         <View style={s.compactText}>
           <Text style={[type.subhead, { color: c.text }]}>{message}</Text>
-          {error?.kind === 'network' ? <Text style={[type.footnote, { color: c.soft }]}>{MISTNI_SIT}</Text> : null}
         </View>
         {onRetry ? <Tlacitko title="Zkusit znovu" size="small" onPress={onRetry} /> : null}
       </View>
@@ -39,7 +36,7 @@ export function Chyba({ error, onRetry, style, compact }) {
     <Prazdne
       icon={sit ? 'wifi.exclamationmark' : 'exclamationmark.triangle.fill'}
       title={sit ? 'Filmovna je mimo dosah' : 'Nepovedlo se to'}
-      message={error?.kind === 'network' ? `${message}\n${MISTNI_SIT}` : message}
+      message={message}
       style={style}
     >
       {onRetry ? <Tlacitko title="Zkusit znovu" icon="arrow.clockwise" size="medium" onPress={onRetry} /> : null}

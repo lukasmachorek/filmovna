@@ -1,9 +1,9 @@
-// Nastavení (sheet): web, spojení (doma a Tailscale), heslo v telefonu, odhlášení, o aplikaci.
+// Nastavení (sheet): web, spojení (Tailscale Funnel), heslo v telefonu, odhlášení, o aplikaci.
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
-import { api } from '../api';
+import { api, PRIKLAD_ADRESY } from '../api';
 import { useData } from '../data';
 import { type, useColors } from '../theme';
 import { otevritWeb, potvrdit } from '../ui/akce';
@@ -13,24 +13,10 @@ import { Radek, Sekce } from '../ui/Seznam';
 import Tlacitko from '../ui/Tlacitko';
 import { useToast } from '../ui/Toast';
 
-/** Funguje spojení, kterou adresu klient používá a které adresy teď odpovídají. */
+/** Funguje spojení? */
 async function overit() {
-  const [server, dosah] = await Promise.allSettled([api.stavServeru(), api.overAdresy()]);
-  return {
-    spojeni: server.status === 'fulfilled'
-      ? { stav: 'ok', error: null, pouzivana: api.pouzivana() }
-      : { stav: 'error', error: server.reason, pouzivana: null },
-    dosah: dosah.status === 'fulfilled' ? dosah.value : { doma: null, tailscale: null },
-  };
-}
-
-/** Druhý řádek stavu: co je s adresou, kterou teď nepoužíváš. */
-function poznamka(dosah) {
-  if (dosah.tailscale === null || dosah.tailscale === undefined) return '';
-  if (dosah.doma && dosah.tailscale) return 'Odpovídá domácí adresa i Tailscale.';
-  if (dosah.doma) return 'Tailscale teď neodpovídá. Doma to nevadí, mimo domov ho zapni.';
-  if (dosah.tailscale) return 'Domácí adresa teď neodpovídá. Mimo domov je to v pořádku.';
-  return '';
+  try { await api.stavServeru(); return { stav: 'ok', error: null }; }
+  catch (err) { return { stav: 'error', error: err }; }
 }
 
 export default function Nastaveni() {
@@ -39,53 +25,40 @@ export default function Nastaveni() {
   const toast = useToast();
   const { setAuth, nactiUlozene, nactiKnihovnu, nactiServer } = useData();
   const [adresa, setAdresa] = useState('');
-  const [tailscale, setTailscale] = useState('');
-  const [ulozene, setUlozene] = useState({ adresa: '', tailscale: '' });
-  const [spojeni, setSpojeni] = useState({ stav: 'checking', error: null, pouzivana: null });
-  const [dosah, setDosah] = useState({ doma: null, tailscale: null });
+  const [ulozena, setUlozena] = useState('');
+  const [spojeni, setSpojeni] = useState({ stav: 'checking', error: null });
   const [busy, setBusy] = useState(null);
   const [heslo, setHeslo] = useState('');
   const [hesloChyba, setHesloChyba] = useState('');
 
-  // Pole ukazují uložené adresy (ne tu, která se zrovna používá).
-  const prevezmi = st => {
-    setAdresa(st.adresa); setTailscale(st.tailscale);
-    setUlozene({ adresa: st.adresa, tailscale: st.tailscale });
-  };
   useEffect(() => {
     let alive = true;
-    api.stav().then(st => {
-      if (!alive) return;
-      setAdresa(st.adresa); setTailscale(st.tailscale);
-      setUlozene({ adresa: st.adresa, tailscale: st.tailscale });
-    }).catch(() => {});
-    overit().then(v => { if (alive) { setSpojeni(v.spojeni); setDosah(v.dosah); } });
+    api.stav().then(st => { if (alive) { setAdresa(st.adresa); setUlozena(st.adresa); } }).catch(() => {});
+    overit().then(v => { if (alive) setSpojeni(v); });
     return () => { alive = false; };
   }, []);
 
   const over = async () => {
     setBusy('adresa');
-    setSpojeni(sp => ({ ...sp, stav: 'checking', error: null }));
-    const v = await overit();
-    setSpojeni(v.spojeni); setDosah(v.dosah); setBusy(null);
+    setSpojeni({ stav: 'checking', error: null });
+    setSpojeni(await overit()); setBusy(null);
   };
-  const ulozitAdresy = async () => {
+  const ulozitAdresu = async () => {
     setBusy('adresa');
-    setSpojeni(sp => ({ ...sp, stav: 'checking', error: null }));
+    setSpojeni({ stav: 'checking', error: null });
     try {
-      await api.zmenitAdresy(adresa, tailscale);
-      prevezmi(await api.stav());
-      const v = await overit();
-      setSpojeni(v.spojeni); setDosah(v.dosah);
+      const st = await api.zmenitAdresu(adresa).then(() => api.stav());
+      setAdresa(st.adresa); setUlozena(st.adresa);
+      setSpojeni(await overit());
       nactiUlozene(); nactiKnihovnu(); nactiServer();
-      toast(tailscale.trim() ? 'Adresy jsou uložené.' : 'Adresa je uložená.', { tone: 'success' });
-    } catch (err) { setSpojeni({ stav: 'error', error: err, pouzivana: null }); }
+      toast('Adresa je uložená.', { tone: 'success' });
+    } catch (err) { setSpojeni({ stav: 'error', error: err }); }
     finally { setBusy(null); }
   };
   const ulozitHeslo = async () => {
     setBusy('heslo'); setHesloChyba('');
     try {
-      await api.pripojit(ulozene.adresa || adresa, heslo, ulozene.tailscale);
+      await api.pripojit(ulozena || adresa, heslo);
       setHeslo('');
       toast('Nové heslo je uložené.', { tone: 'success' });
     } catch (err) { setHesloChyba(err.message); }
@@ -99,12 +72,9 @@ export default function Nastaveni() {
   });
 
   const pole = [type.body, s.input, { color: c.text }];
-  const zmeneno = adresa.trim() !== ulozene.adresa || tailscale.trim() !== ulozene.tailscale;
-  const presTailscale = !!ulozene.tailscale && spojeni.pouzivana === ulozene.tailscale && ulozene.tailscale !== ulozene.adresa;
-  const stavText = spojeni.stav === 'ok'
-    ? (ulozene.tailscale ? (presTailscale ? 'Připojeno přes Tailscale' : 'Připojeno přes domácí adresu') : 'Připojeno')
+  const zmeneno = adresa.trim() !== ulozena;
+  const stavText = spojeni.stav === 'ok' ? 'Připojeno'
     : spojeni.stav === 'checking' ? 'Ověřuji spojení…' : spojeni.error?.message;
-  const stavPoznamka = spojeni.stav === 'ok' ? poznamka(dosah) : '';
   const stavIkona = spojeni.stav === 'ok' ? 'checkmark.circle.fill'
     : spojeni.stav === 'checking' ? 'clock'
     : spojeni.error?.kind === 'network' || spojeni.error?.kind === 'timeout' ? 'wifi.exclamationmark' : 'exclamationmark.triangle.fill';
@@ -118,39 +88,23 @@ export default function Nastaveni() {
 
       <Sekce
         title="Spojení"
-        footer="Doma jede Filmovna přes Wi-Fi. Mimo domov přes Tailscale: zadej adresu, kterou má Filmovna v Tailscale (100.x.x.x nebo jméno končící .ts.net). Appka vždycky použije tu, která zrovna odpovídá."
+        footer="Adresa, kterou Filmovně dal Tailscale Funnel (končí .ts.net). Funguje doma i venku a Tailscale v telefonu nepotřebuješ."
       >
         <View style={s.field}>
-          <Text style={[type.body, s.fieldName, { color: c.text }]}>Doma</Text>
+          <Text style={[type.body, s.fieldName, { color: c.text }]}>Adresa</Text>
           <TextInput
             value={adresa}
             onChangeText={setAdresa}
             style={pole}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            textContentType="URL"
-            returnKeyType="done"
-            onSubmitEditing={() => zmeneno && ulozitAdresy()}
-            accessibilityLabel="Adresa Filmovny doma"
-          />
-        </View>
-        <View style={s.field}>
-          <Text style={[type.body, s.fieldName, { color: c.text }]}>Tailscale</Text>
-          <TextInput
-            value={tailscale}
-            onChangeText={setTailscale}
-            style={pole}
-            placeholder="Nepovinné"
+            placeholder={PRIKLAD_ADRESY}
             placeholderTextColor={c.soft}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
             textContentType="URL"
             returnKeyType="done"
-            onSubmitEditing={() => zmeneno && ulozitAdresy()}
-            accessibilityLabel="Adresa Filmovny v Tailscale"
-            accessibilityHint="Nepovinné. Použije se mimo domov."
+            onSubmitEditing={() => zmeneno && ulozitAdresu()}
+            accessibilityLabel="Adresa Filmovny"
           />
         </View>
         <View style={s.status} accessibilityLiveRegion="polite">
@@ -161,14 +115,13 @@ export default function Nastaveni() {
           />
           <View style={s.flex}>
             <Text style={[type.subhead, { color: spojeni.stav === 'error' ? c.red : spojeni.stav === 'ok' ? c.cobalt : c.soft }]}>{stavText}</Text>
-            {stavPoznamka ? <Text style={[type.footnote, { color: c.soft }]}>{stavPoznamka}</Text> : null}
           </View>
           <Tlacitko
             title={zmeneno ? 'Uložit a ověřit' : 'Ověřit'}
             size="small"
             busy={busy === 'adresa'}
             disabled={!adresa.trim()}
-            onPress={zmeneno ? ulozitAdresy : over}
+            onPress={zmeneno ? ulozitAdresu : over}
           />
         </View>
       </Sekce>

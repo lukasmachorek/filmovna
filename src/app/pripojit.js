@@ -1,8 +1,8 @@
-// První spuštění: adresa Filmovny (doma a nepovinně v Tailscale) a heslo. Heslo zůstane jen v Klíčence tohoto telefonu.
+// První spuštění: adresa Filmovny (Tailscale Funnel) a heslo. Heslo zůstane jen v Klíčence tohoto telefonu.
 import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { api, VYCHOZI_ADRESA } from '../api';
+import { api, PRIKLAD_ADRESY, VYCHOZI_ADRESA } from '../api';
 import { useData } from '../data';
 import { PLAKAT, type, useColors } from '../theme';
 import Tlacitko from '../ui/Tlacitko';
@@ -11,26 +11,22 @@ export default function Pripojit() {
   const c = useColors();
   const { setAuth } = useData();
   const [adresa, setAdresa] = useState(VYCHOZI_ADRESA);
-  const [tailscale, setTailscale] = useState('');
   const [heslo, setHeslo] = useState('');
   const [busy, setBusy] = useState(false);
   const [chyba, setChyba] = useState('');
-  const tailscaleRef = useRef(null);
   const hesloRef = useRef(null);
 
-  useEffect(() => { api.stav().then(s => { setAdresa(s.adresa); setTailscale(s.tailscale); }).catch(() => {}); }, []);
+  useEffect(() => { api.stav().then(s => setAdresa(s.adresa)).catch(() => {}); }, []);
 
   const pripojit = async () => {
     if (busy) return;
     setBusy(true); setChyba('');
     try {
-      await api.pripojit(adresa, heslo, tailscale);
+      await api.pripojit(adresa, heslo);
       setHeslo('');
       setAuth('in');
     } catch (err) {
-      setChyba(err.kind === 'network'
-        ? `${err.message} Na iPhonu zkontroluj, že má Filmovna povolenou místní síť: Nastavení › Soukromí a zabezpečení › Místní síť.`
-        : err.message);
+      setChyba(err.message);
     } finally { setBusy(false); }
   };
 
@@ -48,31 +44,12 @@ export default function Pripojit() {
           <Text style={[type.footnote, s.label, { color: c.soft }]}>Připojení</Text>
           <View style={[s.card, { backgroundColor: c.card }]}>
             <View style={s.field}>
-              <Text style={[type.body, s.fieldName, { color: c.text }]}>Doma</Text>
+              <Text style={[type.body, s.fieldName, { color: c.text }]}>Adresa</Text>
               <TextInput
                 value={adresa}
                 onChangeText={setAdresa}
                 style={pole}
-                placeholder={VYCHOZI_ADRESA}
-                placeholderTextColor={c.soft}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                textContentType="URL"
-                returnKeyType="next"
-                onSubmitEditing={() => tailscaleRef.current?.focus()}
-                accessibilityLabel="Adresa Filmovny doma"
-              />
-            </View>
-            <View style={[s.sep, { backgroundColor: c.sep }]} />
-            <View style={s.field}>
-              <Text style={[type.body, s.fieldName, { color: c.text }]}>Tailscale</Text>
-              <TextInput
-                ref={tailscaleRef}
-                value={tailscale}
-                onChangeText={setTailscale}
-                style={pole}
-                placeholder="Nepovinné"
+                placeholder={PRIKLAD_ADRESY}
                 placeholderTextColor={c.soft}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -80,8 +57,7 @@ export default function Pripojit() {
                 textContentType="URL"
                 returnKeyType="next"
                 onSubmitEditing={() => hesloRef.current?.focus()}
-                accessibilityLabel="Adresa Filmovny v Tailscale"
-                accessibilityHint="Nepovinné. Použije se mimo domov."
+                accessibilityLabel="Adresa Filmovny"
               />
             </View>
             <View style={[s.sep, { backgroundColor: c.sep }]} />
@@ -107,7 +83,7 @@ export default function Pripojit() {
           </View>
           {chyba ? <Text style={[type.footnote, s.error, { color: c.red }]} accessibilityLiveRegion="assertive">{chyba}</Text> : null}
           <Text style={[type.footnote, s.label, { color: c.soft }]}>
-            Doma se Filmovna připojí přes Wi-Fi. Mimo domov přes Tailscale: zadej adresu, kterou má Filmovna v Tailscale (100.x.x.x nebo jméno končící .ts.net), a appka mezi nimi přepne sama. Heslo zůstane jen v tomhle telefonu.
+            Zadej adresu, kterou Filmovně dal Tailscale Funnel (končí .ts.net). Funguje doma i venku a Tailscale v telefonu nepotřebuješ. Heslo zůstane jen v tomhle telefonu.
           </Text>
 
           <Tlacitko title="Připojit" variant="prominent" full busy={busy} disabled={!adresa.trim() || !heslo} onPress={pripojit} style={s.button} />

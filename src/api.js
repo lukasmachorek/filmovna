@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { createClient } from './klient';
 
-export { FilmovnaError, VYCHOZI_ADRESA, normalizujAdresu } from './klient';
+export { FilmovnaError, PRIKLAD_ADRESY, VYCHOZI_ADRESA, normalizujAdresu } from './klient';
 
 const web = Platform.OS === 'web';
 
