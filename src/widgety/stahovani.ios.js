@@ -118,7 +118,10 @@ const StahovaniWidget = (props, env) => {
 };
 
 const PRAZDNY = { polozky: [], prazdne: 'Nic se nestahuje', dalsi: '', poznamka: '' };
-const widget = createWidget('Stahovani', StahovaniWidget, PRAZDNY);
+// Než appka pošle první data, ukáže widget tohle. Když to zůstane i po otevření appky,
+// appka a widget nesdílejí data (App Group) – typicky kvůli přepodepsání při instalaci.
+const UVODNI = { ...PRAZDNY, prazdne: 'Filmovna', poznamka: 'Otevři appku Filmovna, ať se widget načte.' };
+const widget = createWidget('Stahovani', StahovaniWidget, UVODNI);
 
 const MINUTA = 60 * 1000;
 const KROKU = 120; // nejvýš dvě hodiny dopředu po minutě

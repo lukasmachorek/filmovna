@@ -59,7 +59,8 @@
               "displayName": "Stahování",
               "description": "Co se právě stahuje do Filmovny a kolik procent už je hotovo.",
               "ios": {
-                "supportedFamilies": ["systemSmall", "systemMedium", "accessoryRectangular", "accessoryCircular"]
+                "supportedFamilies": ["systemSmall", "systemMedium", "accessoryRectangular", "accessoryCircular"],
+                "initialLayout": "src/widgety/stahovani.ios.js"
               }
             }
           ]
