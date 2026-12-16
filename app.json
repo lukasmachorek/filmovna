@@ -2,7 +2,7 @@
   "expo": {
     "name": "Filmovna",
     "slug": "filmovna",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "scheme": "filmovna",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -48,6 +48,21 @@
             "image": "./assets/splash-icon.png",
             "backgroundColor": "#000000"
           }
+        }
+      ],
+      [
+        "expo-widgets",
+        {
+          "widgets": [
+            {
+              "name": "Stahovani",
+              "displayName": "Stahování",
+              "description": "Co se právě stahuje do Filmovny a kolik procent už je hotovo.",
+              "ios": {
+                "supportedFamilies": ["systemSmall", "systemMedium", "accessoryRectangular", "accessoryCircular"]
+              }
+            }
+          ]
         }
       ]
     ],

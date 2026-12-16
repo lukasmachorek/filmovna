@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 import { api } from './api';
 import { AKTIVNI } from './format';
+import { aktualizujWidget, vycistitWidget } from './widgety/stahovani';
 
 const DataContext = createContext(null);
 
@@ -41,10 +42,12 @@ export function DataProvider({ children }) {
     try {
       const data = await api.stavServeru();
       setServer({ jobs: data.jobs, paused: data.paused, watches: data.watches || [], services: data.services || {}, loaded: true, error: null });
+      aktualizujWidget(data.jobs, data.paused);
     } catch (err) { setServer(s => ({ ...s, loaded: true, error: err })); }
   }, []);
 
   useEffect(() => {
+    if (auth === 'out') vycistitWidget();
     if (auth !== 'in') return;
     nactiUlozene(); nactiKnihovnu(); nactiServer();
   }, [auth, nactiUlozene, nactiKnihovnu, nactiServer]);

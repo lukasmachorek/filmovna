@@ -38,6 +38,18 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/*.app Payload/
+          APP=$(ls -d Payload/*.app)
+          NAZEV=$(basename "$APP" .app)
+          # Dočasný (ad-hoc) podpis jen kvůli oprávněním: widget a appka sdílejí data přes App Group
+          # a FlareStore/AltStore převezme oprávnění z podpisu. Bez něj by widget zůstal prázdný.
+          find "$APP" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 | xargs -0 -I{} codesign --force --sign - {}
+          for EX in "$APP"/PlugIns/*.appex; do
+            [ -e "$EX" ] || continue
+            codesign --force --sign - --entitlements ios/ExpoWidgetsTarget/ExpoWidgetsTarget.entitlements "$EX"
+          done
+          codesign --force --sign - --entitlements "ios/$NAZEV/$NAZEV.entitlements" "$APP"
+          codesign -d --entitlements - "$APP" | tail -20
+          ls "$APP/PlugIns" || echo "Pozor: v appce není widget"
           zip -qry Filmovna.ipa Payload
 
       - uses: actions/upload-artifact@v4
@@ -55,4 +67,4 @@ jobs:
           gh release create "$TAG" Filmovna.ipa \
             --target "${{ github.sha }}" \
             --title "Filmovna ${VERZE} (build ${{ github.run_number }})" \
-            --notes "Nepodepsaná aplikace pro iPhone. Stáhni Filmovna.ipa a nainstaluj ji přes AltStore, ten ji podepíše tvým Apple ID (zdarma, platí 7 dní)."
+            --notes "Nepodepsaná aplikace pro iPhone. Stáhni Filmovna.ipa a nainstaluj ji přes FlareStore nebo AltStore, ten ji podepíše tvým Apple ID."
